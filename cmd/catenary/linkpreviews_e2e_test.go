@@ -126,6 +126,10 @@ func newFakeOrigin(t *testing.T, pic []byte) *fakeOrigin {
 			http.Redirect(w, r, "http://127.0.0.1/", http.StatusFound)
 		case "fake.test/to-localhost":
 			http.Redirect(w, r, "http://localhost/", http.StatusFound)
+		case "short.test/to-reset": // a shortener whose target is single-use (CANT-387)
+			http.Redirect(w, r, "http://accounts.test/password/reset?u=1", http.StatusFound)
+		case "accounts.test/password/reset", "accounts.test/welcome", "accounts.test/reset-password":
+			html(page("A single-use link the server must never open", ""))
 		case "fake.test/to-private-name":
 			http.Redirect(w, r, "http://private.test/", http.StatusFound)
 		case "rebind.test/page": // its second resolution is private
@@ -179,6 +183,7 @@ func newE2ERig(t *testing.T) *e2eRig {
 				"private.test":         {{"10.0.0.5"}},
 				"rebind.test":          {{originIP}, {"10.0.0.5"}}, // public once, then private
 				"localhost":            {{"127.0.0.1"}},
+				"accounts.test":        {{originIP}},
 			},
 			Ports: map[int]int{80: origin.port},
 		})
@@ -460,6 +465,68 @@ func TestRefusalsThroughTheRealStackAreOneUniform204AndStoreNothing(t *testing.T
 	}
 	if rows, files := e.uploads(); rows != 0 || files != 0 {
 		t.Errorf("after the refusals: %d uploads rows and %d media files; want none", rows, files)
+	}
+}
+
+// CANT-387: a URL that looks single-use is the same empty 204 as any refusal, is
+// logged result=empty detail=token_url, and never reaches the origin. Pasted, it
+// is not even resolved; behind a shortener, the shortener is opened and the
+// single-use hop is not. Asked twice, it is refused twice without a fetch, and
+// it stores nothing.
+func TestATokenURLOpensNoSocketAndStoresNothing(t *testing.T) {
+	e := newE2ERig(t)
+	other, _ := e.preview(e.adaTok, "http://nonexistent.test/page")
+	if other.StatusCode != http.StatusNoContent {
+		t.Fatalf("another refusal = %d", other.StatusCode)
+	}
+	attrs := func(rec slog.Record) map[string]string {
+		m := map[string]string{}
+		rec.Attrs(func(a slog.Attr) bool { m[a.Key] = a.Value.String(); return true })
+		return m
+	}
+	for _, u := range []string{
+		"http://accounts.test/welcome?token=hunter2",
+		"http://accounts.test/reset-password?u=1",
+		"http://accounts.test/welcome?token=hunter2", // twice: still no fetch
+		"http://short.test/to-reset",
+	} {
+		before := len(e.log.find("link preview"))
+		resp, body := e.preview(e.adaTok, u)
+		if resp.StatusCode != http.StatusNoContent || len(body) != 0 {
+			t.Fatalf("%s: %d %q; want an empty 204", u, resp.StatusCode, body)
+		}
+		for _, h := range []string{"Content-Type", "Content-Length", "Cache-Control"} {
+			if resp.Header.Get(h) != other.Header.Get(h) {
+				t.Errorf("%s: header %s = %q; another refusal had %q", u, h, resp.Header.Get(h), other.Header.Get(h))
+			}
+		}
+		lines := e.log.find("link preview")[before:]
+		if len(lines) != 1 {
+			t.Fatalf("%s: %d new log lines; want 1", u, len(lines))
+		}
+		a := attrs(lines[0])
+		if a["result"] != "empty" || a["detail"] != "token_url" {
+			t.Errorf("%s: logged result=%q detail=%q; want empty and token_url", u, a["result"], a["detail"])
+		}
+		for k, v := range a {
+			if strings.Contains(v, "hunter2") || strings.Contains(v, "reset") || strings.Contains(v, "welcome") {
+				t.Errorf("%s: the log carries part of the URL: %s=%s", u, k, v)
+			}
+		}
+	}
+	if n := e.lookups.Count("accounts.test"); n != 0 {
+		t.Errorf("accounts.test was resolved %d times; want 0 (no pasted or redirected token URL is dialed)", n)
+	}
+	for _, k := range []string{"accounts.test/welcome", "accounts.test/reset-password", "accounts.test/password/reset"} {
+		if n := e.origin.hit(k); n != 0 {
+			t.Errorf("the origin served %s %d times; want 0", k, n)
+		}
+	}
+	if n := e.origin.hit("short.test/to-reset"); n != 1 {
+		t.Errorf("the shortener was opened %d times; want 1 (its hop is what the rule refuses)", n)
+	}
+	if rows, files := e.uploads(); rows != 0 || files != 0 {
+		t.Errorf("after the token URLs: %d uploads rows and %d media files; want none", rows, files)
 	}
 }
 

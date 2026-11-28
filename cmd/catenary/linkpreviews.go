@@ -6,7 +6,9 @@ package main
 // The fetching is internal/linkpreview's (CANT-319); this file adds what the
 // endpoint owes around it, in the order the plan fixes:
 //
-//	1  the URL is checked for syntax (400), opening nothing;
+//	1  the URL is checked for syntax (400), opening nothing, then by the token
+//	   rule (CANT-387): a URL that looks single-use is the empty answer here,
+//	   before the limiter and the cache;
 //	2  the account's token bucket (429);
 //	3  the cache, which opens no socket on a hit but STILL MINTS A FRESH HANDLE,
 //	   because a handle is single-use and uploader-bound and two members pasting
@@ -147,6 +149,16 @@ func (s *linkService) Preview(ctx context.Context, requester uuid.UUID, rawURL s
 	if err != nil {
 		log(string(linkpreview.ClassBadURL), "detail", linkpreview.DetailOf(err))
 		return api.LinkPreviewResult{BadURL: true}, nil
+	}
+
+	// A URL that looks single-use (a reset, magic or signed link) is no card and
+	// opens no socket (CANT-387). It runs before the limiter, so it spends no
+	// token, and before the cache, so it is never a cache key: the answer is a
+	// pure function of the URL and costs nothing to recompute, and a cache entry
+	// would only keep a credential-bearing URL in memory for the negative TTL.
+	if err := linkpreview.TokenURL(canon); err != nil {
+		log(string(linkpreview.ClassEmpty), "detail", linkpreview.DetailOf(err))
+		return api.LinkPreviewResult{}, nil
 	}
 
 	if ok, wait := s.limiter.Allow(requester); !ok {
