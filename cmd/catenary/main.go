@@ -42,8 +42,8 @@ import (
 // code rather than in the variable. buildVersion() is the only reader.
 var version = ""
 
-// commit is the full 40-char git SHA, stamped the same way and reported
-// verbatim by /healthz, so what is deployed can be compared to what was meant.
+// commit is the full 40-char git SHA, stamped the same way and reported by
+// /healthz as `sha`, so what is deployed can be compared to what was meant.
 var commit = ""
 
 // dbConnectBudget is how long boot waits for Postgres. Generous, because the
