@@ -174,14 +174,29 @@ func (g *Guarded) checkRedirect(req *http.Request, via []*http.Request) error {
 	if prev := via[len(via)-1]; prev.URL.Scheme == "https" && req.URL.Scheme == "http" {
 		return newErr(ClassBlocked, "downgrade", nil)
 	}
-	// A hop to a URL that looks single-use is no card, decided before net/http
-	// sends it (tokenurl.go): the hop that redirected was opened, this one never.
-	if tokenURL(req.URL) {
+	// A PAGE hop to a URL that looks single-use is no card, decided before
+	// net/http sends it (tokenurl.go): the hop that redirected was opened, this
+	// one never. An image fetch shares this client and is exempt: an og:image
+	// that redirects to a presigned URL is an ordinary CDN picture.
+	if isPageFetch(req.Context()) && tokenURL(req.URL) {
 		return newErr(ClassEmpty, detailTokenURL, nil)
 	}
 	// net/http adds a Referer on a redirect it follows. We send none.
 	req.Header.Del("Referer")
 	return nil
+}
+
+// pageFetchKey marks a request context as the page fetch, so checkRedirect
+// applies the token rule to its hops and not to the image fetch's.
+type pageFetchKey struct{}
+
+func withPageFetch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pageFetchKey{}, true)
+}
+
+func isPageFetch(ctx context.Context) bool {
+	v, _ := ctx.Value(pageFetchKey{}).(bool)
+	return v
 }
 
 // Preview fetches rawURL and returns its card. See Previewer.
@@ -258,7 +273,7 @@ func (g *Guarded) fetchPage(ctx context.Context, u *url.URL) (meta, *url.URL, er
 	ctx, cancel := context.WithTimeout(ctx, g.cfg.PageTimeout)
 	defer cancel()
 
-	resp, err := g.get(ctx, u, "text/html", "gzip")
+	resp, err := g.get(withPageFetch(ctx), u, "text/html", "gzip")
 	if err != nil {
 		return meta{}, nil, err
 	}

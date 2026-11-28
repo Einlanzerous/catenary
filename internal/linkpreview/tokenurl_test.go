@@ -126,6 +126,15 @@ func TestGuardedTokenURLOpensNoSocket(t *testing.T) {
 			http.Redirect(w, r, "http://accounts.example:"+port+"/password/reset?u=1", http.StatusFound)
 		case strings.HasPrefix(r.Host, "signed.example:"):
 			http.Redirect(w, r, "http://files.example:"+port+"/a.pdf?X-Amz-Signature=abc", http.StatusFound)
+		case strings.HasPrefix(r.Host, "cdn.example:") && r.URL.Path == "/thumb":
+			// An og:image that redirects to a presigned URL: an ordinary picture.
+			http.Redirect(w, r, "http://cdn.example:"+port+"/thumb.png?X-Amz-Signature=abc", http.StatusFound)
+		case strings.HasPrefix(r.Host, "cdn.example:") && r.URL.Path == "/thumb.png":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(tinyPNG)
+		case strings.HasPrefix(r.Host, "pictured.example:"):
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<head><title>A page with a signed picture</title><meta property="og:image" content="http://cdn.example:`+port+`/thumb"></head>`)
 		default:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprint(w, `<head><title>A page that must not be opened</title></head>`)
@@ -136,6 +145,7 @@ func TestGuardedTokenURLOpensNoSocket(t *testing.T) {
 	env, l := testEnv([]string{"127.0.0.1"}, map[string][][]string{
 		"accounts.example": loop, "short.example": loop,
 		"signed.example": loop, "files.example": loop,
+		"pictured.example": loop, "cdn.example": loop,
 	})
 	g := newGuarded(testConfig(), env)
 	requested := func() []string {
@@ -181,8 +191,15 @@ func TestGuardedTokenURLOpensNoSocket(t *testing.T) {
 		}
 	}
 
+	// The image fetch is exempt: an og:image that redirects to a presigned URL
+	// keeps its picture.
+	p, err := g.Preview(context.Background(), "http://pictured.example:"+port+"/post")
+	if err != nil || len(p.Image) == 0 {
+		t.Errorf("signed og:image redirect: p = %+v, err = %v; want a card with its picture", p, err)
+	}
+
 	// A near miss on the same harness is still a card.
-	p, err := g.Preview(context.Background(), "http://accounts.example:"+port+"/reviews/verified-reviews")
+	p, err = g.Preview(context.Background(), "http://accounts.example:"+port+"/reviews/verified-reviews")
 	if err != nil || p.Title == "" {
 		t.Errorf("near miss: p = %+v, err = %v; want a card", p, err)
 	}

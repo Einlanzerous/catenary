@@ -11,11 +11,12 @@ package linkpreview
 //
 // It applies to every URL a PAGE fetch would request: the pasted URL (checked
 // by the endpoint before its limiter and cache, and again by Guarded.Preview)
-// and each redirect hop (checkRedirect). A hop is checked before net/http sends
-// it, so a shortener that redirects to a reset link costs the shortener's
-// request and never the reset link's. It does NOT apply to the og:image URL: a
-// signed CDN image (X-Amz-Signature, sig=) is the common case for a real card's
-// picture, and an image GET does not sign anybody in or out.
+// and each redirect hop of the page fetch (checkRedirect, which runs before
+// net/http sends the hop), so a shortener that redirects to a reset link costs
+// the shortener's request and never the reset link's. It does NOT apply to the
+// og:image URL or its redirects (the page fetch's context marks which is which):
+// a signed CDN image (X-Amz-Signature, sig=) is the common case for a real
+// card's picture, and an image GET does not sign anybody in or out.
 //
 // The accepted cost, stated by the ruling: some legitimate links lose their
 // card (a page whose query happens to carry code=). The lists are owned by the
