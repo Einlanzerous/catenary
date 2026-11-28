@@ -174,6 +174,11 @@ func (g *Guarded) checkRedirect(req *http.Request, via []*http.Request) error {
 	if prev := via[len(via)-1]; prev.URL.Scheme == "https" && req.URL.Scheme == "http" {
 		return newErr(ClassBlocked, "downgrade", nil)
 	}
+	// A hop to a URL that looks single-use is no card, decided before net/http
+	// sends it (tokenurl.go): the hop that redirected was opened, this one never.
+	if tokenURL(req.URL) {
+		return newErr(ClassEmpty, detailTokenURL, nil)
+	}
 	// net/http adds a Referer on a redirect it follows. We send none.
 	req.Header.Del("Referer")
 	return nil
@@ -184,6 +189,11 @@ func (g *Guarded) Preview(ctx context.Context, rawURL string) (*Preview, error) 
 	u, perr := parseTarget(rawURL, g.env.allowPort)
 	if perr != nil {
 		return nil, perr
+	}
+	// A URL that looks single-use opens no socket (tokenurl.go). The endpoint
+	// checks this first too; this is so no other caller of Preview can skip it.
+	if tokenURL(u) {
+		return nil, newErr(ClassEmpty, detailTokenURL, nil)
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.cfg.TotalTimeout)
 	defer cancel()

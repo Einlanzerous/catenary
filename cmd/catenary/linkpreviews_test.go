@@ -414,7 +414,7 @@ func TestEveryFetchFailureIsOneIdenticalEmpty204(t *testing.T) {
 
 	var want *httptest.ResponseRecorder
 	for host := range byHost {
-		rec := r.postURL(r.token, "https://"+host+"/secret/path?token=hunter2")
+		rec := r.postURL(r.token, "https://"+host+"/secret/path?session=hunter2")
 		if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 			t.Fatalf("%s = %d %q; want an empty 204", host, rec.Code, rec.Body)
 		}
@@ -728,7 +728,7 @@ func TestAWallIsTheUniform204AndIsRememberedAsAFailure(t *testing.T) {
 		t.Fatalf("other failure = %d", other.Code)
 	}
 	for host := range walls {
-		u := "https://" + host + "/secret/path?token=hunter2"
+		u := "https://" + host + "/secret/path?session=hunter2"
 		for i := 0; i < 2; i++ {
 			rec := r.postURL(r.token, u)
 			if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
@@ -785,5 +785,56 @@ func TestAWallIsTheUniform204AndIsRememberedAsAFailure(t *testing.T) {
 	}
 	if n != 0 {
 		t.Errorf("link uploads = %d after walls; want none", n)
+	}
+}
+
+// CANT-387: the endpoint answers a token URL before its limiter and its cache.
+// The fetcher is never asked, no limiter token is spent (a burst of one still
+// lets the next real link through), and the answer is the same every time.
+func TestATokenURLIsRefusedBeforeTheLimiterAndTheFetcher(t *testing.T) {
+	f := &fakePreviewer{fn: func(_ context.Context, rawURL string) (*linkpreview.Preview, error) {
+		if strings.Contains(rawURL, "token") || strings.Contains(rawURL, "reset") {
+			t.Errorf("the fetcher was asked for a token URL")
+		}
+		return &linkpreview.Preview{URL: rawURL, FinalURL: rawURL, Title: "A real page"}, nil
+	}}
+	swapPreviewer(t, f)
+	r := newPreviewRig(t, true, func(l *config.LinkPreviews) { l.Burst, l.RatePerMinute = 1, 1 })
+
+	for i := 0; i < 3; i++ {
+		for _, u := range []string{"https://accounts.example/welcome?token=hunter2", "https://accounts.example/password/reset"} {
+			rec := r.postURL(r.token, u)
+			if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+				t.Fatalf("%s (%d) = %d %q; want an empty 204", u, i, rec.Code, rec.Body)
+			}
+		}
+	}
+	if n := f.calls.Load(); n != 0 {
+		t.Fatalf("fetcher calls = %d; want 0", n)
+	}
+	// The one token in the bucket is still there for a real link.
+	if rec := r.postURL(r.token, "https://www.example.com/post"); rec.Code != http.StatusOK {
+		t.Fatalf("a real link after six token URLs = %d; want 200 (the token URLs spent no limiter token)", rec.Code)
+	}
+
+	var tokenLines int
+	for _, rec := range r.log.find("link preview") {
+		m := map[string]string{}
+		rec.Attrs(func(a slog.Attr) bool {
+			m[a.Key] = a.Value.String()
+			if strings.Contains(a.Value.String(), "hunter2") || strings.Contains(a.Value.String(), "reset") {
+				t.Errorf("the log line carries the URL: %s=%s", a.Key, a.Value.String())
+			}
+			return true
+		})
+		if m["result"] == "empty" && m["detail"] == "token_url" {
+			tokenLines++
+			if _, cached := m["cached"]; cached {
+				t.Errorf("a token URL was answered from the cache: %v", m)
+			}
+		}
+	}
+	if tokenLines != 6 {
+		t.Errorf("token_url log lines = %d; want 6", tokenLines)
 	}
 }

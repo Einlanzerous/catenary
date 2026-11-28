@@ -649,16 +649,16 @@ fi
 # also runs in the ordinary sweeps above. This step needs the database, and
 # asserts that none of the tests skipped: a -run that matched nothing is a green
 # line that ran nothing.
-step "CANT-326 · link previews end to end — fake origin, redirects, rebinding, oversize, slow, and the allowance's build-tag guard"
+step "CANT-326 · link previews end to end — fake origin, redirects, rebinding, oversize, slow, token URLs (CANT-387), and the allowance's build-tag guard"
 (cd "$ROOT" && go vet -tags linkpreviewtest ./internal/linkpreview/ ./cmd/catenary/) >"$LOGDIR/v-lp-vet.log" 2>&1
 result $? "go vet -tags linkpreviewtest"
 if [ -n "${CATENARY_TEST_DATABASE_URL:-}" ]; then
-  (cd "$ROOT" && go test -tags linkpreviewtest -p 1 -v -count=1 -run '^(TestAComposedLinkCardReachesASecondDeviceUnchanged|TestARedirectWithinTheSiteCarriesNoFinalHost|TestRefusalsThroughTheRealStackAreOneUniform204AndStoreNothing|TestARebindingHostnameLosesItsImageAtConnectTime|TestTheTestAllowanceIsUnreachableFromANonTestBuild)$' ./cmd/catenary/ ./internal/linkpreview/) >"$LOGDIR/v-lp-e2e.log" 2>&1
+  (cd "$ROOT" && go test -tags linkpreviewtest -p 1 -v -count=1 -run '^(TestAComposedLinkCardReachesASecondDeviceUnchanged|TestARedirectWithinTheSiteCarriesNoFinalHost|TestRefusalsThroughTheRealStackAreOneUniform204AndStoreNothing|TestARebindingHostnameLosesItsImageAtConnectTime|TestATokenURLOpensNoSocketAndStoresNothing|TestTheTestAllowanceIsUnreachableFromANonTestBuild)$' ./cmd/catenary/ ./internal/linkpreview/) >"$LOGDIR/v-lp-e2e.log" 2>&1
   rc=$?
   passed=$(grep -cE '^--- PASS: ' "$LOGDIR/v-lp-e2e.log")
   skipped=$(grep -cE -- '--- SKIP: ' "$LOGDIR/v-lp-e2e.log")
-  [ $rc -eq 0 ] && [ "$passed" -eq 5 ] && [ "$skipped" -eq 0 ]
-  result $? "link previews end to end: $passed passed, $skipped skipped (want 5 and 0)"
+  [ $rc -eq 0 ] && [ "$passed" -eq 6 ] && [ "$skipped" -eq 0 ]
+  result $? "link previews end to end: $passed passed, $skipped skipped (want 6 and 0)"
 else
   printf '   \033[33mSKIP\033[0m CATENARY_TEST_DATABASE_URL unset — the end-to-end proof runs against a real Postgres.\n'
 fi

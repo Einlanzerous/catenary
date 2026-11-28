@@ -770,15 +770,15 @@ func TestNoErrorTextCarriesTheURL(t *testing.T) {
 	env, _ := testEnv([]string{"127.0.0.1"}, nil)
 	g := newGuarded(testConfig(), env)
 	for _, raw := range []string{
-		"http://127.0.0.2:9/secret/path?token=abc",
-		"http://nowhere.invalid/secret/path?token=abc",
-		"ftp://x/secret/path?token=abc",
+		"http://127.0.0.2:9/secret/path?session=abc",
+		"http://nowhere.invalid/secret/path?session=abc",
+		"ftp://x/secret/path?session=abc",
 	} {
 		_, err := g.Preview(context.Background(), raw)
 		if err == nil {
 			t.Fatalf("%s: no error", raw)
 		}
-		for _, leak := range []string{"secret", "token", "abc", "nowhere"} {
+		for _, leak := range []string{"secret", "session", "abc", "nowhere"} {
 			if strings.Contains(err.Error(), leak) {
 				t.Errorf("%s: error text %q contains %q", raw, err.Error(), leak)
 			}
