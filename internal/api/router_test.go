@@ -39,23 +39,47 @@ func TestHealthzIgnoresADeadDatabase(t *testing.T) {
 		Logger:  discardLogger(),
 		DB:      stubPinger{err: errors.New("connection refused")},
 		Version: "1.2.3",
-		Commit:  "abc123",
 	})
 
 	rec, body := get(t, h, "/healthz")
 	if rec.Code != http.StatusOK {
 		t.Errorf("healthz with a dead database = %d, want 200", rec.Code)
 	}
-	if body["status"] != "ok" || body["version"] != "1.2.3" || body["commit"] != "abc123" {
+	if body["status"] != "ok" || body["version"] != "1.2.3" {
 		t.Errorf("healthz body = %v", body)
 	}
 }
 
-func TestHealthzOmitsAnUnstampedCommit(t *testing.T) {
-	h := NewRouter(Deps{Logger: discardLogger(), Version: "dev"})
-	_, body := get(t, h, "/healthz")
-	if _, ok := body["commit"]; ok {
-		t.Errorf("healthz reported a commit for an unstamped build: %v", body)
+// The estate contract: sha is the full commit or JSON null, never omitted, and
+// `commit` is gone. Compared as a whole body, so a missing or extra field fails.
+func TestHealthzReportsSHA(t *testing.T) {
+	const full = "08679beff57e82e4749793b73bd7337bfeb796e8"
+	cases := []struct {
+		name   string
+		commit string
+		want   string
+	}{
+		{"stamped", full, `{"status":"ok","version":"1.2.3","sha":"` + full + `"}`},
+		{"unstamped", "", `{"status":"ok","version":"1.2.3","sha":null}`},
+		{"abbreviated", full[:7], `{"status":"ok","version":"1.2.3","sha":null}`},
+		{"not hex", strings.Repeat("z", 40), `{"status":"ok","version":"1.2.3","sha":null}`},
+		{"trailing newline", full + "\n", `{"status":"ok","version":"1.2.3","sha":null}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewRouter(Deps{Logger: discardLogger(), Version: "1.2.3", Commit: tc.commit})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("healthz = %d, want 200", rec.Code)
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type = %q", ct)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.want {
+				t.Errorf("healthz body = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

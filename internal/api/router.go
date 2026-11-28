@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -267,6 +268,19 @@ type Deps struct {
 	Web *webui.Bundle
 }
 
+// fullSHA is the only form /healthz reports as a sha. Readers compare it for
+// equality, so an abbreviated or otherwise malformed stamp is null rather than
+// a commit nothing will ever match.
+var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// healthzBody is the estate's health contract. SHA is a pointer without
+// omitempty: an unstamped build says null, and the field is never absent.
+type healthzBody struct {
+	Status  string  `json:"status"`
+	Version string  `json:"version"`
+	SHA     *string `json:"sha"`
+}
+
 // NewRouter builds the HTTP handler.
 //
 // The two probes answer different questions and must not be collapsed:
@@ -285,9 +299,9 @@ func NewRouter(d Deps) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		body := map[string]string{"status": "ok", "version": d.Version}
-		if d.Commit != "" {
-			body["commit"] = d.Commit
+		body := healthzBody{Status: "ok", Version: d.Version}
+		if fullSHA.MatchString(d.Commit) {
+			body.SHA = &d.Commit
 		}
 		writeJSON(w, http.StatusOK, body)
 	})
