@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.24.3](https://github.com/Einlanzerous/catenary/compare/v0.24.2...v0.24.3) (2026-11-28)
+
+
+### Bug Fixes
+
+* **api:** healthz reports sha instead of commit (SATL-116) ([#290](https://github.com/Einlanzerous/catenary/issues/290)) ([678a121](https://github.com/Einlanzerous/catenary/commit/678a12188923d6dd1fe30cee55d2d94714ced8da))
+* CANT-385 — link previews: a card image is decoded under its own 8 Mi-pixel bound ([#286](https://github.com/Einlanzerous/catenary/issues/286)) ([d13faad](https://github.com/Einlanzerous/catenary/commit/d13faad434d6a8baac7b484f3dd595653332c778))
+* CANT-387 — link previews: a URL that looks single-use opens no socket ([#291](https://github.com/Einlanzerous/catenary/issues/291)) ([e90b854](https://github.com/Einlanzerous/catenary/commit/e90b854425f015758e5cba495d88d1b782674eb4))
+
 ## [0.24.2](https://github.com/Einlanzerous/catenary/compare/v0.24.1...v0.24.2) (2026-11-23)
 
 
