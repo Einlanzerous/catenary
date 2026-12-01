@@ -22,7 +22,7 @@ import { renderToString } from '@vue/server-renderer'
 import App from '@/App.vue'
 import { configureAccount } from '@/account'
 import {
-  canCreateGroup, createGroup, createTimeout, pickerState, retryPick, resetPicker, startDirect, toggleSelected,
+  canCreateGroup, createGroup, createTimeout, pickerState, retryPick, resetPicker, setPickerMode, startDirect, toggleSelected,
 } from '@/conversations'
 import { closeNew, openAccount, openNew, select, state, transportWord } from '@/store'
 import { enrollCredential, MemoryCredentialStore, type StoredCredential } from '@/transport'
@@ -124,6 +124,9 @@ beforeEach(async () => {
   pickerState.groupRequestId = ''
   pickerState.groupRequestKey = ''
   pickerState.failedGroup = false
+  pickerState.mode = 'direct'
+  pickerState.query = ''
+  pickerState.cursor = 0
   ;(globalThis as { __store?: MemoryCredentialStore }).__store = store
 })
 
@@ -155,14 +158,14 @@ test('the rail control and every roster row are disabled while a create is in fl
   await settle()
   assert.deepEqual(pickerState.roster, roster)
   const idle = await render()
-  assert.ok(/class="new"(?![^>]*disabled)/.test(idle), 'the control is enabled before a create')
+  assert.ok(/class="(?:open )?new"(?![^>]*disabled)/.test(idle), 'the control is enabled before a create')
   assert.ok(!/data-roster-handle="ines"[^>]*disabled/.test(idle) && !/disabled[^>]*data-roster-handle="ines"/.test(idle))
 
   const first = startDirect(roster[0])
   await settle()
   assert.equal(pickerState.busy, true)
   const busy = await render()
-  assert.ok(/class="new"[^>]*disabled/.test(busy) || /disabled[^>]*class="new"/.test(busy), 'the rail control is disabled')
+  assert.ok(/class="(?:open )?new"[^>]*disabled/.test(busy) || /disabled[^>]*class="(?:open )?new"/.test(busy), 'the rail control is disabled')
   for (const handle of ['ines', 'rosa']) {
     assert.ok(new RegExp(`disabled[^>]*data-roster-handle="${handle}"|data-roster-handle="${handle}"[^>]*disabled`).test(busy),
       `the ${handle} row is disabled`)
@@ -265,29 +268,75 @@ async function openPicker(s: ReturnType<typeof server>) {
   await settle()
 }
 
-test('the name field appears only when two or more people are chosen', async () => {
+test('ROOM mode carries the name field and CREATE ROOM, with the count including you; DIRECT carries neither', async () => {
   const s = server()
   await openPicker(s)
-  assert.ok(!(await render()).includes('data-group-name'), 'nobody chosen: no name field')
+  const direct = await render()
+  assert.ok(!direct.includes('data-group-name') && !direct.includes('data-group-create'), 'DIRECT: no name field, no CREATE')
+
+  setPickerMode('room')
+  const none = await render()
+  assert.ok(none.includes('data-group-name'), 'ROOM: the name field')
+  assert.ok(none.includes('MEMBERS · 0 + YOU'), 'and the members label')
+  assert.ok(/disabled[^>]*data-group-create|data-group-create[^>]*disabled/.test(none), 'CREATE waits for people and a name')
 
   toggleSelected(roster[0])
-  const one = await render()
-  assert.ok(one.includes('1 CHOSEN'), 'one chosen is shown')
-  assert.ok(!one.includes('data-group-name'), 'one person is a direct: still no name field')
-  assert.ok(!one.includes('data-group-create'), 'and no CREATE GROUP')
-
   toggleSelected(roster[1])
   const two = await render()
-  assert.ok(two.includes('data-group-name'), 'two chosen: the name field')
-  assert.ok(two.includes('CREATE GROUP'))
+  assert.ok(two.includes('MEMBERS · 2 + YOU') && two.includes('data-chip'), 'two chips')
+  assert.ok(text(two).includes('CREATE ROOM · 3'), 'the button counts the caller too')
 
-  toggleSelected(roster[1])
-  assert.ok(!(await render()).includes('data-group-name'), 'back to one: the field goes again')
+  setPickerMode('direct')
+  assert.equal(pickerState.selected.length, 2, 'switching mode keeps the picks')
 })
 
-test('CREATE GROUP is disabled for an empty or whitespace name and enabled for a real one', async () => {
+test('the query filters people by name or @handle, and a query that matches nobody says so with CLEAR', async () => {
   const s = server()
   await openPicker(s)
+  pickerState.query = '@ros'
+  const hit = await render()
+  assert.ok(hit.includes('Rosa Whitfield') && !hit.includes('Ines Calloway'), 'filtered to Rosa')
+  pickerState.query = 'zoltan'
+  const miss = await render()
+  assert.ok(miss.includes('data-no-match'), 'NEW-04')
+  assert.ok(text(miss).includes('No one matches “zoltan”.') && miss.includes('>CLEAR<'))
+  assert.ok(!miss.includes('data-roster-handle'), 'no rows')
+})
+
+test('a query that matches a room you are in ranks it first and its row jumps there', async () => {
+  const s = server()
+  await openPicker(s)
+  state.conversations = [group({ name: 'Bergen Hill Co-op', memberCount: 12 })]
+  pickerState.query = 'bergen'
+  const html = await render()
+  assert.ok(text(html).includes('ROOMS YOU&#39;RE IN'), 'the rooms section')
+  assert.ok(html.includes(`data-room-id="${GROUP}"`), 'the room row')
+  assert.ok(text(html).includes('12 members') && text(html).includes('⏎ JUMP'), 'its facts and its key')
+  assert.ok(text(html).includes('No one named “bergen”.'), 'PEOPLE says none')
+})
+
+test('a person you already have a direct with is labeled OPEN DM and is never offered a second one', async () => {
+  const s = server()
+  await openPicker(s)
+  state.conversations = [direct()]
+  const html = await render()
+  assert.ok(html.includes('data-roster-handle="ines"'))
+  assert.ok(text(html).includes('OPEN DM'), 'the label')
+  assert.equal(html.split('data-roster-handle="ines"').length - 1, 1, 'listed once')
+})
+
+test('+ NEW shows its outlined state while the picker is open (note 33)', async () => {
+  const s = server()
+  await openPicker(s)
+  assert.ok(/class="open new"[^>]*aria-pressed="true"/.test(await render()), 'open')
+  closeNew()
+  assert.ok(/class="new"[^>]*aria-pressed="false"/.test(await render()), 'and back to the filled state')
+})
+
+test('CREATE ROOM is disabled for an empty or whitespace name and enabled for a real one', async () => {
+  const s = server()
+  await openPicker(s)
+  setPickerMode('room')
   toggleSelected(roster[0])
   toggleSelected(roster[1])
   const disabled = (html: string) => /disabled[^>]*data-group-create|data-group-create[^>]*disabled/.test(html)
@@ -310,6 +359,7 @@ test('a group is created with the chosen handles, a trimmed name and a request_i
   toggleSelected(roster[0])
   toggleSelected(roster[1])
   pickerState.groupName = '  Weekend Crew  '
+  setPickerMode('room')
   const made = createGroup()
   await settle()
   assert.equal(pickerState.busy, true)
@@ -320,10 +370,10 @@ test('a group is created with the chosen handles, a trimmed name and a request_i
   assert.match(body.request_id ?? '', /^[0-9a-f-]{36}$/)
 
   const busy = await render()
-  assert.ok(/class="new"[^>]*disabled/.test(busy) || /disabled[^>]*class="new"/.test(busy), 'the rail control is disabled')
-  assert.ok(/disabled[^>]*data-group-create|data-group-create[^>]*disabled/.test(busy), 'so is CREATE GROUP')
+  assert.ok(/class="(?:open )?new"[^>]*disabled/.test(busy) || /disabled[^>]*class="(?:open )?new"/.test(busy), 'the rail control is disabled')
+  assert.ok(/disabled[^>]*data-group-create|data-group-create[^>]*disabled/.test(busy), 'so is CREATE ROOM')
   assert.ok(/disabled[^>]*data-group-name|data-group-name[^>]*disabled/.test(busy), 'and the name field')
-  assert.ok(/disabled[^>]*data-roster-choose="ines"|data-roster-choose="ines"[^>]*disabled/.test(busy), 'and the choosers')
+  assert.ok(/disabled[^>]*data-roster-handle="ines"|data-roster-handle="ines"[^>]*disabled/.test(busy), 'and the choosers')
   assert.equal(await createGroup(), false, 'a second create is refused')
   assert.equal(s.groupPosts.length, 1, 'and never reaches the server')
 
@@ -420,6 +470,7 @@ test('a group name longer than the server accepts cannot be typed into the field
   await openPicker(s)
   toggleSelected(roster[0])
   toggleSelected(roster[1])
+  setPickerMode('room')
   assert.ok((await render()).includes('maxlength="80"'))
 })
 
@@ -492,11 +543,11 @@ test('+ NEW opens the picker from the account view, even after a create the serv
     assert.equal(pickerState.busy, false, 'and releases the rail control')
     const html = await render()
     assert.ok(text(html).includes('SESSIONS') || text(html).includes('SIGN IN'), 'the account view is open')
-    assert.ok(/class="new"(?![^>]*disabled)/.test(html), '+ NEW is enabled there')
+    assert.ok(/class="(?:open )?new"(?![^>]*disabled)/.test(html), '+ NEW is enabled there')
 
     openNew()
     assert.equal(state.view, 'new', 'pressing NEW switches the main pane')
-    assert.ok(text(await render()).includes('NEW CONVERSATION'), 'and the picker is what renders')
+    assert.ok(text(await render()).includes('New conversation'), 'and the picker is what renders')
   } finally {
     createTimeout.ms = was
   }

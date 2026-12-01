@@ -36,7 +36,7 @@ function reveal(open: () => void) {
       </span>
       <!-- CANT-270: the one control for starting a conversation. Disabled
            while a create is in flight, and before a device is enrolled. -->
-      <button class="new" :disabled="!state.me || pickerState.busy" @click="reveal(openNew)">+ NEW</button>
+      <button class="new" :class="{ open: state.view === 'new' }" :aria-pressed="state.view === 'new'" :disabled="!state.me || pickerState.busy" @click="reveal(openNew)">+ NEW</button>
     </header>
 
     <div class="search-slot">
@@ -157,6 +157,14 @@ function reveal(open: () => void) {
 /* --on-accent on the light gold is 3.26:1; --text-primary is 5.02:1. */
 :root[data-theme='light'] .new:not(:disabled) {
   color: var(--text-primary);
+}
+/* + NEW while the picker is open drops to its outlined state, the same rule
+ * as ATTACH open (CANT-367, canvas 09 note 33): no fill, a 1px text.secondary
+ * border, text.primary. The box is unchanged, so nothing moves. */
+.new.open:not(:disabled) {
+  color: var(--text-primary);
+  background: none;
+  border-color: var(--text-secondary);
 }
 .new:hover:not(:disabled) {
   filter: brightness(1.1);

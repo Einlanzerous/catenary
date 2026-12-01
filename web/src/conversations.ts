@@ -57,7 +57,17 @@ interface PickerState {
   groupRequestKey: string
   /** The failed create was a group's, so RETRY repeats `createGroup`. */
   failedGroup: boolean
+  /** CANT-367 — DIRECT or ROOM, a toggle on one list (canvas 09, note 29). */
+  mode: PickerMode
+  /** What is typed in the TO / MEMBERS field. It filters people, and in
+   *  DIRECT it also ranks the rooms you are in (note 32). Switching mode
+   *  keeps it, and keeps any picks. */
+  query: string
+  /** The keyboard cursor: an index into the list as it is drawn. */
+  cursor: number
 }
+
+export type PickerMode = 'direct' | 'room'
 
 export const pickerState: PickerState = reactive({
   roster: null,
@@ -71,6 +81,9 @@ export const pickerState: PickerState = reactive({
   groupRequestId: '',
   groupRequestKey: '',
   failedGroup: false,
+  mode: 'direct',
+  query: '',
+  cursor: 0,
 })
 
 /** The server's bounds on a group (`CreateGroupRequest`): a name of 1..80
@@ -315,5 +328,15 @@ export function resetPicker(): void {
   pickerState.selected = []
   pickerState.groupName = ''
   pickerState.groupRequestId = ''
+  pickerState.mode = 'direct'
+  pickerState.query = ''
+  pickerState.cursor = 0
   void loadRoster()
+}
+
+/** DIRECT / ROOM. The query and any picks stay (canvas 09, note 29). */
+export function setPickerMode(mode: PickerMode): void {
+  if (pickerState.busy || pickerState.opening !== '') return
+  pickerState.mode = mode
+  pickerState.cursor = 0
 }

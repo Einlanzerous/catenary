@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { activeConversation, closeSearch, openSearch, state } from '@/store'
+import { activeConversation, closeNew, closeSearch, openSearch, state } from '@/store'
 import AccountView from './components/AccountView.vue'
 import NewConversation from './components/NewConversation.vue'
 import Rail from './components/Rail.vue'
@@ -41,6 +41,13 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+/** CANCEL / ESC on the picker. On the phone the sheet was pushed over the
+ *  conversation list (canvas 09, M-NEW), so cancelling returns to it. */
+function closePicker() {
+  closeNew()
+  if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 900px)').matches) railOpen.value = true
+}
+
 onMounted(() => window.addEventListener('keydown', onKeydown))
 onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </script>
@@ -50,13 +57,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     <Rail class="pane-rail" @reveal="railOpen = false" />
     <SearchView v-if="state.view === 'search'" class="pane-main" />
     <AccountView v-else-if="state.view === 'account'" class="pane-main" />
-    <NewConversation v-else-if="state.view === 'new'" class="pane-main" />
+    <NewConversation v-else-if="state.view === 'new'" class="pane-main" @close="closePicker" />
     <Thread v-else-if="activeConversation" class="pane-main" />
     <!-- Nothing to open yet: no device enrolled, or the first page has not
          landed. An empty pane rather than an invented conversation. -->
     <main v-else class="pane-main empty" />
 
-    <button class="back-to-rail" @click="railOpen = true">‹ ALL</button>
+    <button v-if="state.view !== 'new'" class="back-to-rail" @click="railOpen = true">‹ ALL</button>
   </div>
 </template>
 
