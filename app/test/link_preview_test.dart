@@ -10,7 +10,7 @@
 //                  and stays when the image fails
 //   interaction    pressed, focus-visible, open, long-press sheet
 //   chips          arrived, fetching, both stacked, after ✕
-//   composer       the chip appears with the host at once; dismissed stays
+//   composer       the chip waits 300 ms of fetch (CANT-399); dismissed stays
 //                  dismissed; sent while fetching is plain text
 //   stub and bar   with a preview and with an empty one
 
@@ -570,21 +570,49 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('the chip shows the host the instant the URL is in the draft; the fetch follows', (tester) async {
+    testWidgets('the chip is drawn once the fetch has been in flight 300 ms, with the host; then the card', (tester) async {
       await screen(tester);
       await type(tester, 'runs: $url');
-      expect(find.byKey(const ValueKey('composer-link-chip')), findsOneWidget);
-      expect(find.text('switchyard.zerogravity.industries'), findsOneWidget);
-      expect(find.text('FETCHING PREVIEW'), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-link-chip')), findsNothing, reason: 'nothing in flight yet');
       expect(asked, isEmpty, reason: 'debounced: the URL has to stop changing');
       await tester.pump(const Duration(milliseconds: 650));
       expect(asked, [url]);
+      expect(find.byKey(const ValueKey('composer-link-chip')), findsNothing, reason: 'inside the grace');
+      await tester.pump(const Duration(milliseconds: 249));
+      expect(find.byKey(const ValueKey('composer-link-chip')), findsNothing, reason: 'one ms short of 300 ms in flight');
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(find.byKey(const ValueKey('composer-link-chip')), findsOneWidget);
+      expect(find.text('switchyard.zerogravity.industries'), findsOneWidget);
+      expect(find.text('FETCHING PREVIEW'), findsOneWidget);
       answer.complete(const LinkPreviewView(url: url, title: 'Switchyard — Dashboard'));
       await tester.pump();
       await tester.pump();
       final chip = find.byKey(const ValueKey('composer-link-chip'));
       expect(find.descendant(of: chip, matching: find.text('Switchyard — Dashboard')), findsOneWidget);
       expect(find.text('FETCHING PREVIEW'), findsNothing);
+    });
+
+    testWidgets('a refusal that answers at once never draws the chip', (tester) async {
+      await screen(tester);
+      await type(tester, url);
+      await tester.pump(const Duration(milliseconds: 650));
+      answer.complete(null);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('composer-link-chip')), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const ValueKey('composer-link-chip')), findsNothing, reason: 'the grace timer brings nothing back');
+    });
+
+    testWidgets('a card that answers inside the grace arrives straight as the card, with no fetching chip', (tester) async {
+      await screen(tester);
+      await type(tester, url);
+      await tester.pump(const Duration(milliseconds: 650));
+      answer.complete(const LinkPreviewView(url: url, title: 'Switchyard — Dashboard'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('FETCHING PREVIEW'), findsNothing);
+      final chip = find.byKey(const ValueKey('composer-link-chip'));
+      expect(find.descendant(of: chip, matching: find.text('Switchyard — Dashboard')), findsOneWidget);
     });
 
     testWidgets('sent with a settled preview, the message carries it', (tester) async {
@@ -604,7 +632,8 @@ void main() {
     testWidgets('sent while fetching, the message goes as plain text and never gains a card', (tester) async {
       await screen(tester);
       await type(tester, url);
-      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pump(const Duration(milliseconds: 950));
+      await tester.pump();
       expect(find.text('FETCHING PREVIEW'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('composer-primary')));
       await tester.pump();
@@ -615,7 +644,8 @@ void main() {
     testWidgets('dismissed: no chip, the URL text untouched, and that URL is not fetched again in this draft', (tester) async {
       await screen(tester);
       await type(tester, url);
-      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pump(const Duration(milliseconds: 950));
+      await tester.pump();
       expect(asked, hasLength(1));
       await tester.tap(find.byKey(const ValueKey('composer-link-remove')));
       await tester.pump();
@@ -651,6 +681,8 @@ void main() {
     testWidgets('a held image hides the link chip unless the send can carry both', (tester) async {
       await screen(tester, picked: true);
       await type(tester, url);
+      await tester.pump(const Duration(milliseconds: 950));
+      await tester.pump();
       expect(find.byKey(const ValueKey('composer-link-chip')), findsOneWidget);
       await tester.tap(find.text('ADD'));
       await tester.pump();
@@ -684,11 +716,21 @@ void main() {
     testWidgets('a URL taken out of the draft takes its chip with it', (tester) async {
       await screen(tester);
       await type(tester, url);
+      await tester.pump(const Duration(milliseconds: 950));
+      await tester.pump();
       expect(find.byKey(const ValueKey('composer-link-chip')), findsOneWidget);
       await type(tester, 'never mind');
       expect(find.byKey(const ValueKey('composer-link-chip')), findsNothing);
+    });
+
+    testWidgets('a URL taken out before the fetch starts is never asked, and draws no chip', (tester) async {
+      await screen(tester);
+      await type(tester, url);
+      await tester.pump(const Duration(milliseconds: 400));
+      await type(tester, 'never mind');
       await tester.pump(const Duration(milliseconds: 650));
       expect(asked, isEmpty, reason: 'the pending fetch was cancelled with it');
+      expect(find.byKey(const ValueKey('composer-link-chip')), findsNothing);
     });
 
     testWidgets('with no preview call wired, there is no chip', (tester) async {

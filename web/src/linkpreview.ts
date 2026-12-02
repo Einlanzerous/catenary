@@ -140,6 +140,14 @@ export interface LinkPreviewConfig {
 export const PREVIEW_DEADLINE_MS = 12_000
 /** The composer waits for the draft to be idle this long before asking. */
 export const PREVIEW_IDLE_MS = 600
+/** The "fetching" chip is not drawn until a request has been in flight this
+ *  long (CANT-399). The server refuses a blocked address, a token URL or a page
+ *  with no tags in about a millisecond, and a chip drawn for that is a flash
+ *  that says "something was here". 300 ms is past the point where a reply feels
+ *  instant and far under the seconds a real fetch takes, so a slow success
+ *  still shows the chip, and a fast one lands straight as the card. The web and
+ *  the app share the number. */
+export const PREVIEW_GRACE_MS = 300
 /** A server's `retry_after_sec` is believed within this range. */
 const RETRY_MIN_SEC = 1
 const RETRY_MAX_SEC = 300
