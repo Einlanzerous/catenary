@@ -28,7 +28,7 @@ import { renderToString } from '@vue/server-renderer'
 import App from '@/App.vue'
 import StatusLabel from '@/components/StatusLabel.vue'
 import { decodeLinkAttachment, decodeVoiceAttachment, type Conversation, type User } from '@/wire/generated'
-import { canCreateGroup, createGroup, pickerState, resetPicker, startDirect, toggleSelected } from '@/conversations'
+import { canCreateGroup, createGroup, pickerState, resetPicker, setPickerMode, startDirect, toggleSelected } from '@/conversations'
 import {
   activeConversation,
   closeAccount,
@@ -392,7 +392,12 @@ async function main() {
     // The rail beside it lists every direct, Petra's included; the picker is
     // the main pane alone.
     const picker = page.slice(page.indexOf('class="new-conversation'))
-    check('the picker opens in the main pane', picker.includes('NEW CONVERSATION'))
+    check('the picker opens in the main pane', picker.includes('New conversation'))
+    check('canvas 09: DIRECT and ROOM toggle, the TO field, EVERYONE with its count',
+      picker.includes('data-mode="direct"') && picker.includes('data-mode="room"') && picker.includes('data-picker-query') &&
+        textOf(picker).includes('TO') && textOf(picker).includes('EVERYONE'))
+    check('canvas 09 note 33: + NEW is outlined while the picker is open',
+      /class="open new"[^>]*aria-pressed="true"/.test(page))
     check('and lists the roster: Ines, Nadia, Ted',
       ['Ines Calloway', 'Nadia Okonkwo', 'Ted Almasy'].every((n) => picker.includes(n)))
     check('but never the caller, and never a deactivated account',
@@ -442,12 +447,14 @@ async function main() {
     resetPicker()
     await until('the roster to load for the group', () => pickerState.roster !== null && !pickerState.loading)
     const nadiaEntry = pickerState.roster!.find((r) => r.name === 'Nadia Okonkwo')!
+    check('DIRECT carries no name field', !(await render()).includes('data-group-name'))
+    setPickerMode('room')
     toggleSelected(ines)
-    check('one person chosen is a direct: no name field', !(await render()).includes('data-group-name'))
     toggleSelected(nadiaEntry)
     const naming = await render()
-    check('two people chosen reveal the name field', naming.includes('data-group-name') && naming.includes('CREATE GROUP'))
-    check('and CREATE GROUP waits for a name', canCreateGroup() === false)
+    check('ROOM carries the name field and CREATE ROOM, counting the caller',
+      naming.includes('data-group-name') && textOf(naming).includes('CREATE ROOM · 3') && textOf(naming).includes('MEMBERS · 2 + YOU'))
+    check('and CREATE ROOM waits for a name', canCreateGroup() === false)
     pickerState.groupName = '  Weekend Crew  '
     const groupsBefore = state.conversations.filter((c) => c.kind === 'group').length
     check('the group is created', await createGroup())
