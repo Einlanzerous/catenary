@@ -36,6 +36,7 @@ import { createUploader } from '@/upload'
 import { countWords } from '@/lib/format'
 import { ONE_IMAGE_MESSAGE, dragCarriesFiles, precheckImage } from '@/attach'
 import {
+  PREVIEW_GRACE_MS,
   PREVIEW_IDLE_MS,
   createLinkPreviewClient,
   detectLink,
@@ -617,6 +618,8 @@ let previewTimers: { setTimeout(fn: () => void, ms: number): unknown; clearTimeo
 }
 let previewIdleMs = PREVIEW_IDLE_MS
 let previewTimer: unknown = null
+/** Holds the `loading` state back for the grace period (CANT-399). */
+let graceTimer: unknown = null
 let previewAbort: AbortController | null = null
 /** Bumped whenever the answer a request is waiting for stops mattering, so a
  *  late reply can never paint a card the draft has moved past. */
@@ -638,10 +641,16 @@ export function configureLinkPreviews(
   previewIdleMs = opts.idleMs ?? PREVIEW_IDLE_MS
 }
 
+function clearGrace() {
+  if (graceTimer !== null) previewTimers.clearTimeout(graceTimer)
+  graceTimer = null
+}
+
 function abandonPreview() {
   previewSeq++
   if (previewTimer !== null) previewTimers.clearTimeout(previewTimer)
   previewTimer = null
+  clearGrace()
   previewAbort?.abort()
   previewAbort = null
 }
@@ -685,9 +694,16 @@ async function askForPreview(url: string, seq: number) {
   }
   const ctl = new AbortController()
   previewAbort = ctl
-  state.composer.preview = { ...emptyPreview(), state: 'loading', url }
+  // The request is in flight now, but the chip is not drawn until it has been
+  // for PREVIEW_GRACE_MS: until then the state stays `idle`, which draws nothing.
+  state.composer.preview = { ...emptyPreview(), url }
+  graceTimer = previewTimers.setTimeout(() => {
+    graceTimer = null
+    if (seq === previewSeq) state.composer.preview = { ...emptyPreview(), state: 'loading', url }
+  }, PREVIEW_GRACE_MS)
   const result = await linkPreviews.preview(url, ctl.signal)
   if (seq !== previewSeq) return
+  clearGrace()
   previewAbort = null
   switch (result.kind) {
     case 'card':

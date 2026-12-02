@@ -317,14 +317,23 @@ class _ThreadComposerState extends State<_ThreadComposer> {
   DateTime? _recordingSince;
   Timer? _clock;
 
-  // The link chip. [_linkUrl] is the draft's first URL while a chip is held for
-  // it; [_preview] is null while the fetch runs. [_done] holds every URL this
-  // draft has already settled, dismissed or empty or arrived: none is fetched
-  // twice in one draft.
+  // The link chip. [_linkUrl] is the draft's first URL while one is being
+  // fetched or held; [_preview] is null while the fetch runs. The chip is not
+  // drawn until the fetch has been in flight [_previewGrace] ([_chipDue]), so a
+  // refusal that answers at once never flashes one (CANT-399), and a fast card
+  // arrives straight as the card. [_done] holds every URL this draft has
+  // already settled, dismissed or empty or arrived: none is fetched twice in
+  // one draft.
   String? _linkUrl;
   LinkPreviewView? _preview;
+  bool _chipDue = false;
   Timer? _fetchTimer;
+  Timer? _graceTimer;
   final _done = <String>{};
+
+  /// How long a fetch is in flight before its chip is drawn; the web's
+  /// `PREVIEW_GRACE_MS`, and the two agree.
+  static const _previewGrace = Duration(milliseconds: 300);
 
   bool get _previews => widget.onPreviewLink != null && widget.onSendLinked != null;
 
@@ -349,23 +358,28 @@ class _ThreadComposerState extends State<_ThreadComposer> {
     final url = firstUrl(_draft.text);
     if (url == _linkUrl) return;
     _fetchTimer?.cancel();
+    _graceTimer?.cancel();
     if (url == null || _done.contains(url)) {
       // The URL left the text (or is one this draft has settled): the chip
       // leaves with it.
       if (_linkUrl != null) setState(() => _linkUrl = _preview = null);
       return;
     }
-    // The chip is up at once with the host parsed locally; only the title
-    // waits. The fetch starts when the URL has stopped changing, so typing a
-    // URL does not ask the server about every prefix of it.
+    // The fetch starts when the URL has stopped changing, so typing a URL does
+    // not ask the server about every prefix of it, and the chip (host parsed
+    // locally, title to come) is drawn once that fetch has outlasted the grace.
     setState(() {
       _linkUrl = url;
       _preview = null;
+      _chipDue = false;
     });
     _fetchTimer = Timer(const Duration(milliseconds: 600), () => _fetch(url));
   }
 
   Future<void> _fetch(String url) async {
+    _graceTimer = Timer(_previewGrace, () {
+      if (mounted && _linkUrl == url && _preview == null) setState(() => _chipDue = true);
+    });
     LinkPreviewView? got;
     try {
       got = await widget.onPreviewLink!(url);
@@ -373,6 +387,7 @@ class _ThreadComposerState extends State<_ThreadComposer> {
       got = null;
     }
     if (!mounted || _linkUrl != url) return;
+    _graceTimer?.cancel();
     _done.add(url);
     setState(() {
       // An empty or failed fetch removes the chip itself: the same exit as the
@@ -387,6 +402,7 @@ class _ThreadComposerState extends State<_ThreadComposer> {
 
   void _dismissLink() {
     _fetchTimer?.cancel();
+    _graceTimer?.cancel();
     setState(() {
       if (_linkUrl != null) _done.add(_linkUrl!);
       _linkUrl = _preview = null;
@@ -396,6 +412,7 @@ class _ThreadComposerState extends State<_ThreadComposer> {
   @override
   void dispose() {
     _fetchTimer?.cancel();
+    _graceTimer?.cancel();
     _draft.removeListener(_draftChanged);
     _clock?.cancel();
     // Leaving the thread mid-recording ends it: nothing on screen owns the
@@ -563,6 +580,7 @@ class _ThreadComposerState extends State<_ThreadComposer> {
         _notice = null;
         if (_draft.text.isEmpty) {
           _fetchTimer?.cancel();
+          _graceTimer?.cancel();
           _linkUrl = _preview = null;
           _done.clear();
         }
@@ -604,7 +622,7 @@ class _ThreadComposerState extends State<_ThreadComposer> {
           if (gone != null) widget.onDiscardPicked?.call(gone);
           setState(() => _picked = null);
         },
-        link: _linkUrl == null || (_picked != null && widget.onSendPickedLinked == null) ? null : HeldLink(host: linkHost(_linkUrl!), title: _preview?.cleanTitle, fetching: _preview == null),
+        link: _linkUrl == null || (!_chipDue && _preview == null) || (_picked != null && widget.onSendPickedLinked == null) ? null : HeldLink(host: linkHost(_linkUrl!), title: _preview?.cleanTitle, fetching: _preview == null),
         onRemoveLink: _dismissLink,
         notice: _notice,
         onRecord: widget.onStartRecording == null ? null : _record,

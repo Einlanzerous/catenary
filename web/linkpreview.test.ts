@@ -26,6 +26,7 @@ import Composer from '@/components/Composer.vue'
 import MessageRow from '@/components/MessageRow.vue'
 import ReplyStub from '@/components/ReplyStub.vue'
 import {
+  PREVIEW_GRACE_MS,
   PREVIEW_IDLE_MS,
   createLinkPreviewClient,
   detectLink,
@@ -293,6 +294,7 @@ test('Composer · nothing is asked until the draft has been idle for 600 ms, and
   await clock.advance(1)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, 'https://www.youtube.com/watch?v=abcd')
+  await clock.advance(PREVIEW_GRACE_MS)
   assert.equal(state.composer.preview.state, 'loading')
   calls[0].resolve(READY)
   await flush()
@@ -302,6 +304,40 @@ test('Composer · nothing is asked until the draft has been idle for 600 ms, and
   type('see https://www.youtube.com/watch?v=abcd lol')
   await clock.advance(5_000)
   assert.equal(calls.length, 1)
+  assert.equal(state.composer.preview.state, 'ready')
+})
+
+test('Composer · the fetching chip waits PREVIEW_GRACE_MS: a fast none draws nothing, a slow request shows it, then the card', async () => {
+  assert.equal(PREVIEW_GRACE_MS, 300)
+  const { clock, calls } = await setup()
+  const shown = () => state.composer.preview.state === 'loading' || state.composer.preview.state === 'ready'
+  // A refusal that answers at once never draws the chip.
+  type('http://127.0.0.1/')
+  await clock.advance(600)
+  assert.equal(calls.length, 1)
+  assert.equal(shown(), false, 'in flight but inside the grace: nothing')
+  calls[0].resolve({ kind: 'none' })
+  await flush()
+  assert.equal(state.composer.preview.state, 'none')
+  await clock.advance(1_000)
+  assert.equal(shown(), false, 'and the grace timer does not bring it back')
+  // A fast card appears straight as the card.
+  type('https://fast.test/a')
+  await clock.advance(600)
+  await clock.advance(PREVIEW_GRACE_MS - 1)
+  assert.equal(shown(), false)
+  calls[1].resolve(READY)
+  await flush()
+  assert.equal(state.composer.preview.state, 'ready')
+  // A slow one draws the chip once the grace has passed, then the card.
+  type('https://slow.test/b')
+  await clock.advance(600)
+  await clock.advance(PREVIEW_GRACE_MS - 1)
+  assert.equal(shown(), false, 'one ms short of the grace')
+  await clock.advance(1)
+  assert.equal(state.composer.preview.state, 'loading')
+  calls[2].resolve(READY)
+  await flush()
   assert.equal(state.composer.preview.state, 'ready')
 })
 
@@ -407,7 +443,7 @@ test('Composer · a held card shows the host of the typed URL, not the page’s 
 test('Send · with a preview still loading the message goes now with no attachment, and the late card is ignored', async () => {
   const { clock, transport, calls } = await setup()
   type('check https://www.youtube.com/watch?v=abc')
-  await clock.advance(600)
+  await clock.advance(600 + PREVIEW_GRACE_MS)
   assert.equal(state.composer.preview.state, 'loading')
   const id = await send()
   assert.ok(id)
