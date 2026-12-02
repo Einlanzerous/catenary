@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/Einlanzerous/catenary/compare/v0.24.3...v0.25.0) (2026-12-02)
+
+
+### Features
+
+* CANT-367 — web: new-conversation picker to its canvas frames ([#293](https://github.com/Einlanzerous/catenary/issues/293)) ([f69a0b7](https://github.com/Einlanzerous/catenary/commit/f69a0b7a309f2507f2e148cddbb11f840ed11568))
+
 ## [0.24.3](https://github.com/Einlanzerous/catenary/compare/v0.24.2...v0.24.3) (2026-11-28)
 
 
