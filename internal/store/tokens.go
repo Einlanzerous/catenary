@@ -745,9 +745,10 @@ func publishRevocationPayload(ctx context.Context, tx pgx.Tx, p RevocationPayloa
 // never served, listed or counted. RevokedAt is nil for a live device, which is
 // the encoding the wire uses too: absent means live.
 //
-// last_seen_at IS DELIBERATELY ABSENT. The column exists in 0001 and nothing
-// writes it, so carrying it here would put "never" against every row and invite
-// a client to render it.
+// last_seen_at, kind and client are not carried here yet. The wire's Device has
+// all three as optional fields (CANT-393); the row gains them with the
+// migration and the writers that make them true (CANT-394), because a column
+// nothing writes would put "never" against every row.
 type DeviceRow struct {
 	ID        uuid.UUID
 	Name      string

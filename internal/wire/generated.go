@@ -660,6 +660,53 @@ func clientResyncReason(v ResyncReason) ResyncReason {
 	return "unknown"
 }
 
+// What kind of install a device is, as it reported itself: `web`, `android` or
+// `desktop`. Display-only; nothing authorizes on it. THIS ENUM IS CLIENT-OPEN
+// (`x-catenary-client-open: true`, computed by the generator because it is reachable
+// only from the server-emitted `Device`): a client that does not know a value decodes
+// it to the `unknown` sentinel and renders it as a dash, and `x-wire-version` stays 1
+// (CANT-74). `DevicePatchRequest.kind` is deliberately not this enum but a plain
+// string with the same pattern, because an enum reachable from both a server-emitted
+// and a client-authored type fails the build.
+type DeviceKind string
+
+const (
+	DeviceKindWeb     DeviceKind = "web"
+	DeviceKindAndroid DeviceKind = "android"
+	DeviceKindDesktop DeviceKind = "desktop"
+)
+
+// Valid reports whether v is a value this schema version defines.
+func (v DeviceKind) Valid() bool {
+	switch v {
+	case DeviceKindWeb, DeviceKindAndroid, DeviceKindDesktop:
+		return true
+	}
+	return false
+}
+
+// checkDeviceKind rejects a value this schema version does not define.
+func checkDeviceKind(v DeviceKind, p string) error {
+	if !v.Valid() {
+		return badf(p, "expected one of %s, got %q", "web|android|desktop", string(v))
+	}
+	return nil
+}
+
+// IsUnknown reports whether v is the sentinel a client-side decode writes for
+// a value this schema version does not define (CANT-177). Valid is false for it.
+func (v DeviceKind) IsUnknown() bool { return v == "unknown" }
+
+// clientDeviceKind is checkDeviceKind on the client side: a value this schema
+// version does not define is reported once and becomes the sentinel.
+func clientDeviceKind(v DeviceKind) DeviceKind {
+	if v.Valid() {
+		return v
+	}
+	reportUnknown("DeviceKind", string(v))
+	return "unknown"
+}
+
 // Tagged union on `kind`. Decoders MUST ignore an attachment whose `kind` they do not
 // know rather than failing the whole message — a client that hard-errors on an unknown
 // attachment type cannot be shipped ahead of a server that adds one.
@@ -3467,15 +3514,34 @@ type Device struct {
 	// change without touching this schema, and not a protocol invariant every generated
 	// decoder should enforce forever.
 	Name string `json:"name"`
-	// When this device enrolled. The only ordering a device list has — there is
-	// deliberately no `last_seen_at` on the wire, because nothing writes that column and a
-	// list showing "never" against every row would be worse than one that does not claim
-	// to know. Adding it later is additive and needs no version bump.
+	// When this device enrolled. The oldest-first ordering a device list has.
+	// `last_seen_at` is the separate, coarser answer to whether an install is still in
+	// use.
 	CreatedAt Timestamp `json:"created_at"`
 	// When this device was revoked, or ABSENT if it is still live. Absent-means-live
 	// rather than a `revoked` boolean, because the moment is what a person reading the
 	// list actually wants and a boolean would throw it away.
 	RevokedAt *Timestamp `json:"revoked_at,omitempty"`
+	// What kind of install this is, as the install reported it on its last launch.
+	// Self-reported and display-only: nothing authorizes on it. Absent means the install
+	// has never reported (an older build, or a device that has not launched since this
+	// field existed), and a client renders that as a dash rather than guessing. A decoded
+	// `unknown` (a kind a newer server added) renders the same dash, so TypeScript and
+	// Dart draw it identically.
+	Kind *DeviceKind `json:"kind,omitempty"`
+	// A short label the install gave for itself on its last launch, such as `FIREFOX ·
+	// LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported,
+	// display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a
+	// protocol invariant). Absent means never reported.
+	Client *string `json:"client,omitempty"`
+	// When this device last authenticated, to a precision of five minutes: the server
+	// writes it at most once per five minutes per device. Absent means never seen. A
+	// client holding a Device refreshes this by re-reading `GET /devices`; nothing
+	// re-emits it over the socket and `/sync` does not carry it, so a held value is at
+	// most the time since the client's last read plus five minutes old, and a bootstrap is
+	// simply a fresh `GET /devices`. A client must not treat a stale value as a claim that
+	// the device is idle.
+	LastSeenAt *Timestamp `json:"last_seen_at,omitempty"`
 }
 
 // UnmarshalJSON decodes and VALIDATES a Device: required fields must be
@@ -3488,10 +3554,13 @@ func (v *Device) UnmarshalJSON(b []byte) error {
 // from rather than the outermost type, and the decode side (CANT-177).
 func (v *Device) decode(b []byte, p string, side decodeSide) error {
 	var s struct {
-		ID        *Uuid      `json:"id"`
-		Name      *string    `json:"name"`
-		CreatedAt *Timestamp `json:"created_at"`
-		RevokedAt *Timestamp `json:"revoked_at"`
+		ID         *Uuid       `json:"id"`
+		Name       *string     `json:"name"`
+		CreatedAt  *Timestamp  `json:"created_at"`
+		RevokedAt  *Timestamp  `json:"revoked_at"`
+		Kind       *DeviceKind `json:"kind"`
+		Client     *string     `json:"client"`
+		LastSeenAt *Timestamp  `json:"last_seen_at"`
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return decodeErr(p, err)
@@ -3512,6 +3581,15 @@ func (v *Device) decode(b []byte, p string, side decodeSide) error {
 	if s.RevokedAt != nil {
 		out.RevokedAt = s.RevokedAt
 	}
+	if s.Kind != nil {
+		out.Kind = s.Kind
+	}
+	if s.Client != nil {
+		out.Client = s.Client
+	}
+	if s.LastSeenAt != nil {
+		out.LastSeenAt = s.LastSeenAt
+	}
 	if err := checkUuid(out.ID, p+".id"); err != nil {
 		return err
 	}
@@ -3520,6 +3598,18 @@ func (v *Device) decode(b []byte, p string, side decodeSide) error {
 	}
 	if out.RevokedAt != nil {
 		if err := checkTimestamp(*out.RevokedAt, p+".revoked_at"); err != nil {
+			return err
+		}
+	}
+	if out.Kind != nil {
+		if side == sideClient {
+			*out.Kind = clientDeviceKind(*out.Kind)
+		} else if err := checkDeviceKind(*out.Kind, p+".kind"); err != nil {
+			return err
+		}
+	}
+	if out.LastSeenAt != nil {
+		if err := checkTimestamp(*out.LastSeenAt, p+".last_seen_at"); err != nil {
 			return err
 		}
 	}
@@ -3563,6 +3653,114 @@ func (v *DeviceListResponse) decode(b []byte, p string, side decodeSide) error {
 		if err := out.Devices[i].decode(raw, fmt.Sprintf("%s[%d]", p+".devices", i), side); err != nil {
 			return err
 		}
+	}
+	*v = out
+	return nil
+}
+
+// `PATCH /devices/{id}` — the caller renames one of their own devices and/or reports
+// what it is. At least one field must be present (the server answers 400 otherwise).
+// Every field is applied or none. A device that is not the caller's, does not exist or
+// is revoked gets the same 204 as success, for the reason `POST /devices/{id}/revoke`
+// gives.
+type DevicePatchRequest struct {
+	// What this install called itself at enrollment — the `device_name` on
+	// `EnrollRequest`. A revocation list is unusable if the rows do not say which phone
+	// they are, which is why `devices.name` is NOT NULL and why enrollment refuses an
+	// empty one.
+	//
+	// NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records
+	// for the identical value: the bound is `MaxDeviceNameBytes`, a server policy free to
+	// change without touching this schema, and not a protocol invariant every generated
+	// decoder should enforce forever.
+	Name *string `json:"name,omitempty"`
+	// What kind of install this is, as the install reported it on its last launch.
+	// Self-reported and display-only: nothing authorizes on it. Absent means the install
+	// has never reported (an older build, or a device that has not launched since this
+	// field existed), and a client renders that as a dash rather than guessing. The values
+	// are those of `Device.kind`; a plain string with a pattern here rather than that
+	// enum, because a client-authored type cannot share an enum with a server-emitted one.
+	Kind *string `json:"kind,omitempty"`
+	// A short label the install gave for itself on its last launch, such as `FIREFOX ·
+	// LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported,
+	// display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a
+	// protocol invariant). Absent means never reported.
+	Client *string `json:"client,omitempty"`
+}
+
+// UnmarshalJSON decodes and VALIDATES a DevicePatchRequest: required fields must be
+// present, and every constrained value is checked against the schema.
+func (v *DevicePatchRequest) UnmarshalJSON(b []byte) error {
+	return v.decode(b, "DevicePatchRequest", sideServer)
+}
+
+// decode carries the JSON path, so a nested failure names the field it came
+// from rather than the outermost type, and the decode side (CANT-177).
+func (v *DevicePatchRequest) decode(b []byte, p string, side decodeSide) error {
+	var s struct {
+		Name   *string `json:"name"`
+		Kind   *string `json:"kind"`
+		Client *string `json:"client"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return decodeErr(p, err)
+	}
+	var out DevicePatchRequest
+	if s.Name != nil {
+		out.Name = s.Name
+	}
+	if s.Kind != nil {
+		out.Kind = s.Kind
+	}
+	if s.Client != nil {
+		out.Client = s.Client
+	}
+	if out.Kind != nil {
+		if !regexp.MustCompile(`^(web|android|desktop)$`).MatchString(*out.Kind) {
+			return badf(p+".kind", "kind must match %s, got %q", `^(web|android|desktop)$`, *out.Kind)
+		}
+	}
+	*v = out
+	return nil
+}
+
+// `POST /devices/revoke-others` — sign out everywhere else. The calling device is
+// identified by its credential, never by the request, so a body is neither needed nor
+// read. The count is informational: a client renders its device list from a fresh `GET
+// /devices`, never from this number, because a device may have enrolled or been
+// revoked between the call and the read.
+type DeviceRevokeOthersResponse struct {
+	// How many of the caller's devices this call revoked: every live device except the one
+	// whose credential made the call. 0 means there was nothing to revoke, which is an
+	// ordinary answer and the answer to a repeat of the same call.
+	Revoked int64 `json:"revoked"`
+}
+
+// UnmarshalJSON decodes and VALIDATES a DeviceRevokeOthersResponse: required fields must be
+// present, and every constrained value is checked against the schema.
+func (v *DeviceRevokeOthersResponse) UnmarshalJSON(b []byte) error {
+	return v.decode(b, "DeviceRevokeOthersResponse", sideServer)
+}
+
+// decode carries the JSON path, so a nested failure names the field it came
+// from rather than the outermost type, and the decode side (CANT-177).
+func (v *DeviceRevokeOthersResponse) decode(b []byte, p string, side decodeSide) error {
+	var s struct {
+		Revoked *int64 `json:"revoked"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return decodeErr(p, err)
+	}
+	var out DeviceRevokeOthersResponse
+	if s.Revoked == nil {
+		return badf(p+".revoked", "required field is missing")
+	}
+	out.Revoked = *s.Revoked
+	if out.Revoked < 0 {
+		return badf(p+".revoked", "revoked must be >= 0, got %v", out.Revoked)
+	}
+	if out.Revoked > 9007199254740991 {
+		return badf(p+".revoked", "revoked must be <= 9007199254740991, got %v", out.Revoked)
 	}
 	*v = out
 	return nil
@@ -4302,6 +4500,18 @@ func decodeNamed(name string, b []byte, side decodeSide) (any, error) {
 	case "DeviceListResponse":
 		var v DeviceListResponse
 		if err := v.decode(b, "DeviceListResponse", side); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "DevicePatchRequest":
+		var v DevicePatchRequest
+		if err := v.decode(b, "DevicePatchRequest", side); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "DeviceRevokeOthersResponse":
+		var v DeviceRevokeOthersResponse
+		if err := v.decode(b, "DeviceRevokeOthersResponse", side); err != nil {
 			return nil, err
 		}
 		return v, nil

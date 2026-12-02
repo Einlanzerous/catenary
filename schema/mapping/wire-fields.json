@@ -692,7 +692,7 @@
       "kind": "column",
       "table": "devices",
       "column": "created_at",
-      "note": "The only ordering a device list has. devices.last_seen_at is deliberately NOT on the wire: nothing writes that column, and a list claiming \"never\" against every row would be worse than one that does not claim to know."
+      "note": "The oldest-first ordering a device list has. devices.last_seen_at is the separate five-minute-precision answer to whether the install is still in use, mapped as Device.last_seen_at."
     },
     "Device.revoked_at": {
       "kind": "column",
@@ -700,9 +700,49 @@
       "column": "revoked_at",
       "note": "Absent on the wire means live. OPTIONAL rather than required precisely because the column is nullable, so there is nothing here for a required_via or a nullable_because to reconcile."
     },
+    "Device.kind": {
+      "kind": "column",
+      "table": "devices",
+      "column": "kind",
+      "note": "Self-reported on launch through PATCH /devices/{id}. Nullable, so optional on the wire."
+    },
+    "Device.client": {
+      "kind": "column",
+      "table": "devices",
+      "column": "client",
+      "note": "Self-reported on launch through PATCH /devices/{id}. Nullable, so optional on the wire."
+    },
+    "Device.last_seen_at": {
+      "kind": "column",
+      "table": "devices",
+      "column": "last_seen_at",
+      "note": "Written by Store.Authenticate at five-minute precision. Absent means never seen."
+    },
     "DeviceListResponse.devices": {
       "kind": "derived",
       "note": "The caller's own devices, read per request and scoped to their account by the credential rather than by anything in the request. Derived rather than a column for the same reason SyncResponse.messages is: it is a page assembled at serve time, not a stored array."
+    },
+    "DevicePatchRequest.name": {
+      "kind": "column",
+      "table": "devices",
+      "column": "name",
+      "note": "Written by the own-device PATCH."
+    },
+    "DevicePatchRequest.kind": {
+      "kind": "column",
+      "table": "devices",
+      "column": "kind",
+      "note": "Written by the own-device PATCH."
+    },
+    "DevicePatchRequest.client": {
+      "kind": "column",
+      "table": "devices",
+      "column": "client",
+      "note": "Written by the own-device PATCH."
+    },
+    "DeviceRevokeOthersResponse.revoked": {
+      "kind": "derived",
+      "note": "The number of rows the revoke-others UPDATE changed in this call, counted from its result and never stored. Derived rather than a column because it describes one call, not a state: a repeat returns 0 while the devices stay revoked."
     },
     "EnrollResponse.user_id": {
       "kind": "column",

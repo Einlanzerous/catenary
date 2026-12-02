@@ -394,6 +394,28 @@ const asResyncReason = (v: unknown, p: string): ResyncReason => {
   return "unknown"
 }
 
+// What kind of install a device is, as it reported itself: `web`, `android` or
+// `desktop`. Display-only; nothing authorizes on it. THIS ENUM IS CLIENT-OPEN
+// (`x-catenary-client-open: true`, computed by the generator because it is reachable
+// only from the server-emitted `Device`): a client that does not know a value decodes
+// it to the `unknown` sentinel and renders it as a dash, and `x-wire-version` stays 1
+// (CANT-74). `DevicePatchRequest.kind` is deliberately not this enum but a plain
+// string with the same pattern, because an enum reachable from both a server-emitted
+// and a client-authored type fails the build.
+// CLIENT-OPEN (CANT-74): reachable from server root DeviceListResponse via
+// DeviceListResponse > Device > DeviceKind. A value this schema version does not know
+// decodes to the sentinel `unknown` and is reported once; the server refuses it. Every
+// switch over this type needs an arm for `unknown`.
+export type DeviceKind = "web" | "android" | "desktop" | "unknown"
+/** The wire set — the values this schema version defines. Never the sentinel. */
+export const DeviceKindValues = ["web", "android", "desktop"] as const
+const asDeviceKind = (v: unknown, p: string): DeviceKind => {
+  const s = asStr(v, p)
+  if ((DeviceKindValues as readonly string[]).includes(s)) return s as DeviceKind
+  warnUnknown("DeviceKind", s)
+  return "unknown"
+}
+
 export interface User {
   id: Uuid
   // Display name. The typing-indicator naming rule uses the first whitespace-separated
@@ -1849,15 +1871,34 @@ export interface Device {
   // change without touching this schema, and not a protocol invariant every generated
   // decoder should enforce forever.
   name: string
-  // When this device enrolled. The only ordering a device list has — there is
-  // deliberately no `last_seen_at` on the wire, because nothing writes that column and a
-  // list showing "never" against every row would be worse than one that does not claim
-  // to know. Adding it later is additive and needs no version bump.
+  // When this device enrolled. The oldest-first ordering a device list has.
+  // `last_seen_at` is the separate, coarser answer to whether an install is still in
+  // use.
   createdAt: Timestamp
   // When this device was revoked, or ABSENT if it is still live. Absent-means-live
   // rather than a `revoked` boolean, because the moment is what a person reading the
   // list actually wants and a boolean would throw it away.
   revokedAt?: Timestamp
+  // What kind of install this is, as the install reported it on its last launch.
+  // Self-reported and display-only: nothing authorizes on it. Absent means the install
+  // has never reported (an older build, or a device that has not launched since this
+  // field existed), and a client renders that as a dash rather than guessing. A decoded
+  // `unknown` (a kind a newer server added) renders the same dash, so TypeScript and
+  // Dart draw it identically.
+  kind?: DeviceKind
+  // A short label the install gave for itself on its last launch, such as `FIREFOX ·
+  // LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported,
+  // display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a
+  // protocol invariant). Absent means never reported.
+  client?: string
+  // When this device last authenticated, to a precision of five minutes: the server
+  // writes it at most once per five minutes per device. Absent means never seen. A
+  // client holding a Device refreshes this by re-reading `GET /devices`; nothing
+  // re-emits it over the socket and `/sync` does not carry it, so a held value is at
+  // most the time since the client's last read plus five minutes old, and a bootstrap is
+  // simply a fresh `GET /devices`. A client must not treat a stale value as a claim that
+  // the device is idle.
+  lastSeenAt?: Timestamp
 }
 
 export function decodeDevice(v: unknown, p = "Device"): Device {
@@ -1867,6 +1908,9 @@ export function decodeDevice(v: unknown, p = "Device"): Device {
     name: o["name"] === undefined || o["name"] === null ? bad(`${p}.name`, 'required field is missing') : asStr(o["name"], `${p}.name`),
     createdAt: o["created_at"] === undefined || o["created_at"] === null ? bad(`${p}.created_at`, 'required field is missing') : asTimestamp(o["created_at"], `${p}.created_at`),
     revokedAt: o["revoked_at"] === undefined || o["revoked_at"] === null ? undefined : asTimestamp(o["revoked_at"], `${p}.revoked_at`),
+    kind: o["kind"] === undefined || o["kind"] === null ? undefined : asDeviceKind(o["kind"], `${p}.kind`),
+    client: o["client"] === undefined || o["client"] === null ? undefined : asStr(o["client"], `${p}.client`),
+    lastSeenAt: o["last_seen_at"] === undefined || o["last_seen_at"] === null ? undefined : asTimestamp(o["last_seen_at"], `${p}.last_seen_at`),
   }
 }
 
@@ -1876,6 +1920,9 @@ export function encodeDevice(v: Device): Record<string, unknown> {
     "name": v.name,
     "created_at": v.createdAt,
     "revoked_at": v.revokedAt === undefined ? undefined : v.revokedAt,
+    "kind": v.kind === undefined ? undefined : v.kind,
+    "client": v.client === undefined ? undefined : v.client,
+    "last_seen_at": v.lastSeenAt === undefined ? undefined : v.lastSeenAt,
   })
 }
 
@@ -1901,6 +1948,78 @@ export function decodeDeviceListResponse(v: unknown, p = "DeviceListResponse"): 
 export function encodeDeviceListResponse(v: DeviceListResponse): Record<string, unknown> {
   return compact({
     "devices": v.devices.map((x) => encodeDevice(x)),
+  })
+}
+
+// `PATCH /devices/{id}` — the caller renames one of their own devices and/or reports
+// what it is. At least one field must be present (the server answers 400 otherwise).
+// Every field is applied or none. A device that is not the caller's, does not exist or
+// is revoked gets the same 204 as success, for the reason `POST /devices/{id}/revoke`
+// gives.
+export interface DevicePatchRequest {
+  // What this install called itself at enrollment — the `device_name` on
+  // `EnrollRequest`. A revocation list is unusable if the rows do not say which phone
+  // they are, which is why `devices.name` is NOT NULL and why enrollment refuses an
+  // empty one.
+  //
+  // NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records
+  // for the identical value: the bound is `MaxDeviceNameBytes`, a server policy free to
+  // change without touching this schema, and not a protocol invariant every generated
+  // decoder should enforce forever.
+  name?: string
+  // What kind of install this is, as the install reported it on its last launch.
+  // Self-reported and display-only: nothing authorizes on it. Absent means the install
+  // has never reported (an older build, or a device that has not launched since this
+  // field existed), and a client renders that as a dash rather than guessing. The values
+  // are those of `Device.kind`; a plain string with a pattern here rather than that
+  // enum, because a client-authored type cannot share an enum with a server-emitted one.
+  kind?: string
+  // A short label the install gave for itself on its last launch, such as `FIREFOX ·
+  // LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported,
+  // display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a
+  // protocol invariant). Absent means never reported.
+  client?: string
+}
+
+export function decodeDevicePatchRequest(v: unknown, p = "DevicePatchRequest"): DevicePatchRequest {
+  const o = asObj(v, p)
+  return {
+    name: o["name"] === undefined || o["name"] === null ? undefined : asStr(o["name"], `${p}.name`),
+    kind: o["kind"] === undefined || o["kind"] === null ? undefined : ((v: unknown, p: string): string => { const x = asStr(v, p); if (!/^(web|android|desktop)$/.test(x)) bad(p, `kind must match ^(web|android|desktop)$, got ${JSON.stringify(x)}`); return x })(o["kind"], `${p}.kind`),
+    client: o["client"] === undefined || o["client"] === null ? undefined : asStr(o["client"], `${p}.client`),
+  }
+}
+
+export function encodeDevicePatchRequest(v: DevicePatchRequest): Record<string, unknown> {
+  return compact({
+    "name": v.name === undefined ? undefined : v.name,
+    "kind": v.kind === undefined ? undefined : v.kind,
+    "client": v.client === undefined ? undefined : v.client,
+  })
+}
+
+// `POST /devices/revoke-others` — sign out everywhere else. The calling device is
+// identified by its credential, never by the request, so a body is neither needed nor
+// read. The count is informational: a client renders its device list from a fresh `GET
+// /devices`, never from this number, because a device may have enrolled or been
+// revoked between the call and the read.
+export interface DeviceRevokeOthersResponse {
+  // How many of the caller's devices this call revoked: every live device except the one
+  // whose credential made the call. 0 means there was nothing to revoke, which is an
+  // ordinary answer and the answer to a repeat of the same call.
+  revoked: number
+}
+
+export function decodeDeviceRevokeOthersResponse(v: unknown, p = "DeviceRevokeOthersResponse"): DeviceRevokeOthersResponse {
+  const o = asObj(v, p)
+  return {
+    revoked: o["revoked"] === undefined || o["revoked"] === null ? bad(`${p}.revoked`, 'required field is missing') : ((v: unknown, p: string): number => { const x = asInt(v, p); if (x < 0) bad(p, `revoked must be >= 0, got ${x}`); if (x > 9007199254740991) bad(p, `revoked must be <= 9007199254740991, got ${x}`); return x })(o["revoked"], `${p}.revoked`),
+  }
+}
+
+export function encodeDeviceRevokeOthersResponse(v: DeviceRevokeOthersResponse): Record<string, unknown> {
+  return compact({
+    "revoked": v.revoked,
   })
 }
 
@@ -2217,6 +2336,8 @@ export const codecs: Record<string, WireCodec> = {
   RefreshResponse: { decode: (v) => decodeRefreshResponse(v), encode: (v) => encodeRefreshResponse(v as RefreshResponse) },
   Device: { decode: (v) => decodeDevice(v), encode: (v) => encodeDevice(v as Device) },
   DeviceListResponse: { decode: (v) => decodeDeviceListResponse(v), encode: (v) => encodeDeviceListResponse(v as DeviceListResponse) },
+  DevicePatchRequest: { decode: (v) => decodeDevicePatchRequest(v), encode: (v) => encodeDevicePatchRequest(v as DevicePatchRequest) },
+  DeviceRevokeOthersResponse: { decode: (v) => decodeDeviceRevokeOthersResponse(v), encode: (v) => encodeDeviceRevokeOthersResponse(v as DeviceRevokeOthersResponse) },
   MessageSendRequest: { decode: (v) => decodeMessageSendRequest(v), encode: (v) => encodeMessageSendRequest(v as MessageSendRequest) },
   DirectConversationRequest: { decode: (v) => decodeDirectConversationRequest(v), encode: (v) => encodeDirectConversationRequest(v as DirectConversationRequest) },
   RosterEntry: { decode: (v) => decodeRosterEntry(v), encode: (v) => encodeRosterEntry(v as RosterEntry) },

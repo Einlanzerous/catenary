@@ -1411,6 +1411,113 @@
       }
     },
     {
+      "name": "device_list_response_reported",
+      "kind": "DeviceListResponse",
+      "expect": "roundtrip",
+      "why": "CANT-393. A device that has reported itself: kind, client and last_seen_at all present beside the original fields. The new fields are optional, so the three older device vectors stay valid unchanged; this one pins that a present value survives a decode and re-encode, the timestamp included.",
+      "json": {
+        "devices": [
+          {
+            "id": "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+            "name": "Pixel 8 Pro",
+            "created_at": "2026-08-01T09:14:22.000Z",
+            "kind": "android",
+            "client": "CATENARY 0.9",
+            "last_seen_at": "2026-12-01T08:05:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "device_list_response_unknown_kind",
+      "kind": "DeviceListResponse",
+      "expect": "tolerate",
+      "why": "CANT-393. A newer server adds a device kind this build does not know. `DeviceKind` is reachable only from the server-emitted `Device`, so it is client-open: TypeScript and Dart decode `ios` to the `unknown` sentinel and render a dash, Go acting as a client does the same, and Go acting as the server refuses it.",
+      "json": {
+        "devices": [
+          {
+            "id": "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+            "name": "Pixel 8 Pro",
+            "created_at": "2026-08-01T09:14:22.000Z",
+            "kind": "ios"
+          }
+        ]
+      },
+      "encoded": {
+        "devices": [
+          {
+            "id": "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+            "name": "Pixel 8 Pro",
+            "created_at": "2026-08-01T09:14:22.000Z",
+            "kind": "unknown"
+          }
+        ]
+      }
+    },
+    {
+      "name": "device_patch_request",
+      "kind": "DevicePatchRequest",
+      "expect": "roundtrip",
+      "why": "CANT-393. A rename and a self-report in one body: every field present survives a round trip.",
+      "json": {
+        "name": "Work laptop",
+        "kind": "desktop",
+        "client": "FIREFOX · LINUX"
+      }
+    },
+    {
+      "name": "device_patch_request_name_only",
+      "kind": "DevicePatchRequest",
+      "expect": "roundtrip",
+      "why": "CANT-393. Every property is optional, so a bare rename omits `kind` and `client` and the encoder must not emit them as null. An entirely empty body is not expressible as a vector, because it decodes; the server refuses it with a 400 and tests that in Go.",
+      "json": {
+        "name": "Work laptop"
+      }
+    },
+    {
+      "name": "reject_device_patch_unknown_kind",
+      "kind": "DevicePatchRequest",
+      "expect": "reject",
+      "why": "CANT-393. `DevicePatchRequest.kind` is client-authored, so it is closed on every side: a plain string with a pattern, not the client-open `DeviceKind`. A value outside web, android and desktop is refused by every decoder, not mapped to `unknown`.",
+      "json": {
+        "kind": "ios"
+      }
+    },
+    {
+      "name": "device_revoke_others_response",
+      "kind": "DeviceRevokeOthersResponse",
+      "expect": "roundtrip",
+      "why": "CANT-393. The count of devices a sign-out-everywhere-else call revoked.",
+      "json": {
+        "revoked": 3
+      }
+    },
+    {
+      "name": "device_revoke_others_response_zero",
+      "kind": "DeviceRevokeOthersResponse",
+      "expect": "roundtrip",
+      "why": "CANT-393. Zero is an ordinary answer, and the answer to a repeat of the same call; it must survive as 0, never be dropped as falsy.",
+      "json": {
+        "revoked": 0
+      }
+    },
+    {
+      "name": "reject_device_revoke_others_response_without_revoked",
+      "kind": "DeviceRevokeOthersResponse",
+      "expect": "reject",
+      "why": "CANT-393. `revoked` is required: a body without it is not a count of zero, and a client that read it as one would tell the person nothing was signed out.",
+      "json": {}
+    },
+    {
+      "name": "reject_device_revoke_others_response_negative",
+      "kind": "DeviceRevokeOthersResponse",
+      "expect": "reject",
+      "why": "CANT-393. A count below zero is not a count; the minimum is enforced in every language.",
+      "json": {
+        "revoked": -1
+      }
+    },
+    {
       "name": "user_deactivated",
       "kind": "User",
       "expect": "roundtrip",

@@ -965,6 +965,14 @@ components:
         refresh_expires_at:
           "$ref": "#/components/schemas/Timestamp"
       description: "`POST /refresh` — the next pair. THE REFRESH TOKEN IS ALWAYS NEW: this exchange rotates, so a client that keeps presenting the one it started with is refused on its second call. A response that returned the same refresh token would be a non-rotating credential wearing a rotating one's name, which is the shape CANT-28 exists to rule out."
+    DeviceKind:
+      type: "string"
+      enum:
+        - "web"
+        - "android"
+        - "desktop"
+      description: "What kind of install a device is, as it reported itself: `web`, `android` or `desktop`. Display-only; nothing authorizes on it. THIS ENUM IS CLIENT-OPEN (`x-catenary-client-open: true`, computed by the generator because it is reachable only from the server-emitted `Device`): a client that does not know a value decodes it to the `unknown` sentinel and renders it as a dash, and `x-wire-version` stays 1 (CANT-74). `DevicePatchRequest.kind` is deliberately not this enum but a plain string with the same pattern, because an enum reachable from both a server-emitted and a client-authored type fails the build."
+      x-catenary-client-open: true
     Device:
       type: "object"
       additionalProperties: false
@@ -984,6 +992,13 @@ components:
         created_at:
           "$ref": "#/components/schemas/Timestamp"
         revoked_at:
+          "$ref": "#/components/schemas/Timestamp"
+        kind:
+          "$ref": "#/components/schemas/DeviceKind"
+        client:
+          type: "string"
+          description: "A short label the install gave for itself on its last launch, such as `FIREFOX · LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported, display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a protocol invariant). Absent means never reported."
+        last_seen_at:
           "$ref": "#/components/schemas/Timestamp"
       description: |2-
         One device on an account, as its owner sees it.
@@ -1006,6 +1021,36 @@ components:
         `GET /devices` — the caller's own devices.
 
         EMPTY IS AN ORDINARY ANSWER, not an error. A bot has no device and never enrolls one, so a bot token gets `{"devices": []}` rather than a refusal — a caller with nothing to list is a different thing from a caller who may not look.
+    DevicePatchRequest:
+      type: "object"
+      additionalProperties: false
+      properties:
+        name:
+          type: "string"
+          description: |2-
+            What this install called itself at enrollment — the `device_name` on `EnrollRequest`. A revocation list is unusable if the rows do not say which phone they are, which is why `devices.name` is NOT NULL and why enrollment refuses an empty one.
+
+            NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records for the identical value: the bound is `MaxDeviceNameBytes`, a server policy free to change without touching this schema, and not a protocol invariant every generated decoder should enforce forever.
+        kind:
+          type: "string"
+          pattern: "^(web|android|desktop)$"
+          description: "What kind of install this is, as the install reported it on its last launch. Self-reported and display-only: nothing authorizes on it. Absent means the install has never reported (an older build, or a device that has not launched since this field existed), and a client renders that as a dash rather than guessing. The values are those of `Device.kind`; a plain string with a pattern here rather than that enum, because a client-authored type cannot share an enum with a server-emitted one."
+        client:
+          type: "string"
+          description: "A short label the install gave for itself on its last launch, such as `FIREFOX · LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported, display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a protocol invariant). Absent means never reported."
+      description: "`PATCH /devices/{id}` — the caller renames one of their own devices and/or reports what it is. At least one field must be present (the server answers 400 otherwise). Every field is applied or none. A device that is not the caller's, does not exist or is revoked gets the same 204 as success, for the reason `POST /devices/{id}/revoke` gives."
+    DeviceRevokeOthersResponse:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "revoked"
+      properties:
+        revoked:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+          description: "How many of the caller's devices this call revoked: every live device except the one whose credential made the call. 0 means there was nothing to revoke, which is an ordinary answer and the answer to a repeat of the same call."
+      description: "`POST /devices/revoke-others` — sign out everywhere else. The calling device is identified by its credential, never by the request, so a body is neither needed nor read. The count is informational: a client renders its device list from a fresh `GET /devices`, never from this number, because a device may have enrolled or been revoked between the call and the read."
     MessageSendRequest:
       type: "object"
       additionalProperties: false
