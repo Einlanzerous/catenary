@@ -106,10 +106,10 @@ func TestMigration0014RefusesToRollBackOverACard(t *testing.T) {
 		}
 		return v
 	}
-	// 0015 sits above 0014 and its down is a plain drop; take it off first so
+	// 0015 and 0016 sit above 0014 and their downs are plain drops; take them off first so
 	// the refused down below is 0014's and the schema it leaves is 0014.
-	if err := MigrateDown(ctx, pool, 1); err != nil {
-		t.Fatalf("0015 down: %v", err)
+	if err := MigrateDown(ctx, pool, migrationsAfter(t, "0014")); err != nil {
+		t.Fatalf("0016 and 0015 down: %v", err)
 	}
 	before := version()
 
