@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.26.0](https://github.com/Einlanzerous/catenary/compare/v0.25.0...v0.26.0) (2026-12-04)
+
+
+### Features
+
+* CANT-393 — wire: device kind, client and last seen; rename and revoke-others types ([#297](https://github.com/Einlanzerous/catenary/issues/297)) ([c4d0bd1](https://github.com/Einlanzerous/catenary/commit/c4d0bd1c5c21a8e59a701240fc2d42eab4512b01))
+
+
+### Bug Fixes
+
+* CANT-399 — link previews: no fetching chip for a refusal that answers at once ([#295](https://github.com/Einlanzerous/catenary/issues/295)) ([576e682](https://github.com/Einlanzerous/catenary/commit/576e6826b7b5430a3a3119932c9b2e386aaa03e4))
+
 ## [0.25.0](https://github.com/Einlanzerous/catenary/compare/v0.24.3...v0.25.0) (2026-12-02)
 
 
