@@ -1957,27 +1957,25 @@ export function encodeDeviceListResponse(v: DeviceListResponse): Record<string, 
 // is revoked gets the same 204 as success, for the reason `POST /devices/{id}/revoke`
 // gives.
 export interface DevicePatchRequest {
-  // What this install called itself at enrollment — the `device_name` on
-  // `EnrollRequest`. A revocation list is unusable if the rows do not say which phone
-  // they are, which is why `devices.name` is NOT NULL and why enrollment refuses an
-  // empty one.
+  // The new name for this install in the person's own device list. Absent leaves the
+  // stored name unchanged. A revocation list is unusable if the rows do not say which
+  // phone they are, so an empty name is refused, as at enrollment.
   //
-  // NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records
-  // for the identical value: the bound is `MaxDeviceNameBytes`, a server policy free to
-  // change without touching this schema, and not a protocol invariant every generated
-  // decoder should enforce forever.
+  // NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records:
+  // the bound is `MaxDeviceNameBytes`, the same server policy enrollment applies, and
+  // not a protocol invariant every generated decoder should enforce forever.
   name?: string
   // What kind of install this is, as the install reported it on its last launch.
-  // Self-reported and display-only: nothing authorizes on it. Absent means the install
-  // has never reported (an older build, or a device that has not launched since this
-  // field existed), and a client renders that as a dash rather than guessing. The values
-  // are those of `Device.kind`; a plain string with a pattern here rather than that
-  // enum, because a client-authored type cannot share an enum with a server-emitted one.
+  // Self-reported and display-only: nothing authorizes on it. Absent leaves the stored
+  // value unchanged; a PATCH never clears it. The values are those of `Device.kind`; a
+  // plain string with a pattern here rather than that enum, because a client-authored
+  // type cannot share an enum with a server-emitted one.
   kind?: string
   // A short label the install gave for itself on its last launch, such as `FIREFOX ·
   // LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported,
   // display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a
-  // protocol invariant). Absent means never reported.
+  // protocol invariant). Absent leaves the stored value unchanged; a PATCH never clears
+  // it.
   client?: string
 }
 

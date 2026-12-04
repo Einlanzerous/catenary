@@ -1028,16 +1028,16 @@ components:
         name:
           type: "string"
           description: |2-
-            What this install called itself at enrollment — the `device_name` on `EnrollRequest`. A revocation list is unusable if the rows do not say which phone they are, which is why `devices.name` is NOT NULL and why enrollment refuses an empty one.
+            The new name for this install in the person's own device list. Absent leaves the stored name unchanged. A revocation list is unusable if the rows do not say which phone they are, so an empty name is refused, as at enrollment.
 
-            NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records for the identical value: the bound is `MaxDeviceNameBytes`, a server policy free to change without touching this schema, and not a protocol invariant every generated decoder should enforce forever.
+            NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records: the bound is `MaxDeviceNameBytes`, the same server policy enrollment applies, and not a protocol invariant every generated decoder should enforce forever.
         kind:
           type: "string"
           pattern: "^(web|android|desktop)$"
-          description: "What kind of install this is, as the install reported it on its last launch. Self-reported and display-only: nothing authorizes on it. Absent means the install has never reported (an older build, or a device that has not launched since this field existed), and a client renders that as a dash rather than guessing. The values are those of `Device.kind`; a plain string with a pattern here rather than that enum, because a client-authored type cannot share an enum with a server-emitted one."
+          description: "What kind of install this is, as the install reported it on its last launch. Self-reported and display-only: nothing authorizes on it. Absent leaves the stored value unchanged; a PATCH never clears it. The values are those of `Device.kind`; a plain string with a pattern here rather than that enum, because a client-authored type cannot share an enum with a server-emitted one."
         client:
           type: "string"
-          description: "A short label the install gave for itself on its last launch, such as `FIREFOX · LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported, display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a protocol invariant). Absent means never reported."
+          description: "A short label the install gave for itself on its last launch, such as `FIREFOX · LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported, display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a protocol invariant). Absent leaves the stored value unchanged; a PATCH never clears it."
       description: "`PATCH /devices/{id}` — the caller renames one of their own devices and/or reports what it is. At least one field must be present (the server answers 400 otherwise). Every field is applied or none. A device that is not the caller's, does not exist or is revoked gets the same 204 as success, for the reason `POST /devices/{id}/revoke` gives."
     DeviceRevokeOthersResponse:
       type: "object"
