@@ -477,6 +477,39 @@ enum ResyncReason {
   }
 }
 
+/// What kind of install a device is, as it reported itself: `web`, `android` or
+/// `desktop`. Display-only; nothing authorizes on it. THIS ENUM IS CLIENT-OPEN
+/// (`x-catenary-client-open: true`, computed by the generator because it is reachable
+/// only from the server-emitted `Device`): a client that does not know a value decodes
+/// it to the `unknown` sentinel and renders it as a dash, and `x-wire-version` stays 1
+/// (CANT-74). `DevicePatchRequest.kind` is deliberately not this enum but a plain
+/// string with the same pattern, because an enum reachable from both a server-emitted
+/// and a client-authored type fails the build.
+/// CLIENT-OPEN (CANT-74): reachable from server root DeviceListResponse via
+/// DeviceListResponse > Device > DeviceKind. A value this schema version does not know
+/// decodes to the sentinel `unknown` and is reported once; the server refuses it. Every
+/// switch over this type needs an arm for `unknown`.
+enum DeviceKind {
+  web("web"),
+  android("android"),
+  desktop("desktop"),
+  /// The sentinel: a value this schema version does not define. Never authored by a client.
+  unknown("unknown"),
+  ;
+
+  const DeviceKind(this.wire);
+  /// The exact string this value has on the wire. Never derive it from the
+  /// Dart identifier — the two differ wherever the wire uses snake_case.
+  final String wire;
+
+  static DeviceKind fromWire(Object? v, String p) {
+    final s = _str(v, p);
+    for (final e in DeviceKind.values) { if (e != DeviceKind.unknown && e.wire == s) return e; }
+    _warnUnknown("DeviceKind", s);
+    return DeviceKind.unknown;
+  }
+}
+
 /// Tagged union on `kind`. Decoders MUST ignore an attachment whose `kind` they do not
 /// know rather than failing the whole message — a client that hard-errors on an unknown
 /// attachment type cannot be shipped ahead of a server that adds one.
@@ -2308,6 +2341,9 @@ final class Device {
     required this.name,
     required this.createdAt,
     this.revokedAt,
+    this.kind,
+    this.client,
+    this.lastSeenAt,
   });
 
   /// This install's identity, minted at enrollment and stable for its life. It is what
@@ -2326,16 +2362,38 @@ final class Device {
   /// decoder should enforce forever.
   final String name;
 
-  /// When this device enrolled. The only ordering a device list has — there is
-  /// deliberately no `last_seen_at` on the wire, because nothing writes that column and a
-  /// list showing "never" against every row would be worse than one that does not claim
-  /// to know. Adding it later is additive and needs no version bump.
+  /// When this device enrolled. The oldest-first ordering a device list has.
+  /// `last_seen_at` is the separate, coarser answer to whether an install is still in
+  /// use.
   final Timestamp createdAt;
 
   /// When this device was revoked, or ABSENT if it is still live. Absent-means-live
   /// rather than a `revoked` boolean, because the moment is what a person reading the
   /// list actually wants and a boolean would throw it away.
   final Timestamp? revokedAt;
+
+  /// What kind of install this is, as the install reported it on its last launch.
+  /// Self-reported and display-only: nothing authorizes on it. Absent means the install
+  /// has never reported (an older build, or a device that has not launched since this
+  /// field existed), and a client renders that as a dash rather than guessing. A decoded
+  /// `unknown` (a kind a newer server added) renders the same dash, so TypeScript and
+  /// Dart draw it identically.
+  final DeviceKind? kind;
+
+  /// A short label the install gave for itself on its last launch, such as `FIREFOX ·
+  /// LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported,
+  /// display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a
+  /// protocol invariant). Absent means never reported.
+  final String? client;
+
+  /// When this device last authenticated, to a precision of five minutes: the server
+  /// writes it at most once per five minutes per device. Absent means never seen. A
+  /// client holding a Device refreshes this by re-reading `GET /devices`; nothing
+  /// re-emits it over the socket and `/sync` does not carry it, so a held value is at
+  /// most the time since the client's last read plus five minutes old, and a bootstrap is
+  /// simply a fresh `GET /devices`. A client must not treat a stale value as a claim that
+  /// the device is idle.
+  final Timestamp? lastSeenAt;
 
   factory Device.fromJson(Object? v, [String p = "Device"]) {
     final o = _obj(v, p);
@@ -2344,6 +2402,9 @@ final class Device {
       name: o["name"] == null ? _bad('${p}.name', 'required field is missing') : _str(o["name"], '${p}.name'),
       createdAt: o["created_at"] == null ? _bad('${p}.created_at', 'required field is missing') : _asTimestamp(o["created_at"], '${p}.created_at'),
       revokedAt: o["revoked_at"] == null ? null : _asTimestamp(o["revoked_at"], '${p}.revoked_at'),
+      kind: o["kind"] == null ? null : DeviceKind.fromWire(o["kind"], '${p}.kind'),
+      client: o["client"] == null ? null : _str(o["client"], '${p}.client'),
+      lastSeenAt: o["last_seen_at"] == null ? null : _asTimestamp(o["last_seen_at"], '${p}.last_seen_at'),
     );
   }
 
@@ -2352,6 +2413,9 @@ final class Device {
     "name": name,
     "created_at": createdAt,
     "revoked_at": revokedAt == null ? null : revokedAt!,
+    "kind": kind == null ? null : kind!.wire,
+    "client": client == null ? null : client!,
+    "last_seen_at": lastSeenAt == null ? null : lastSeenAt!,
   });
 }
 
@@ -2379,6 +2443,84 @@ final class DeviceListResponse {
 
   Map<String, dynamic> toJson() => _compact({
     "devices": [for (final x in devices) x.toJson()],
+  });
+}
+
+/// `PATCH /devices/{id}` — the caller renames one of their own devices and/or reports
+/// what it is. At least one field must be present (the server answers 400 otherwise).
+/// Every field is applied or none. A device that is not the caller's, does not exist or
+/// is revoked gets the same 204 as success, for the reason `POST /devices/{id}/revoke`
+/// gives.
+final class DevicePatchRequest {
+  const DevicePatchRequest({
+    this.name,
+    this.kind,
+    this.client,
+  });
+
+  /// The new name for this install in the person's own device list. Absent leaves the
+  /// stored name unchanged. A revocation list is unusable if the rows do not say which
+  /// phone they are, so an empty name is refused, as at enrollment.
+  ///
+  /// NOT LENGTH-BOUNDED HERE, on the same reasoning `EnrollRequest.device_name` records:
+  /// the bound is `MaxDeviceNameBytes`, the same server policy enrollment applies, and
+  /// not a protocol invariant every generated decoder should enforce forever.
+  final String? name;
+
+  /// What kind of install this is, as the install reported it on its last launch.
+  /// Self-reported and display-only: nothing authorizes on it. Absent leaves the stored
+  /// value unchanged; a PATCH never clears it. The values are those of `Device.kind`; a
+  /// plain string with a pattern here rather than that enum, because a client-authored
+  /// type cannot share an enum with a server-emitted one.
+  final String? kind;
+
+  /// A short label the install gave for itself on its last launch, such as `FIREFOX ·
+  /// LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported,
+  /// display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a
+  /// protocol invariant). Absent leaves the stored value unchanged; a PATCH never clears
+  /// it.
+  final String? client;
+
+  factory DevicePatchRequest.fromJson(Object? v, [String p = "DevicePatchRequest"]) {
+    final o = _obj(v, p);
+    return DevicePatchRequest(
+      name: o["name"] == null ? null : _str(o["name"], '${p}.name'),
+      kind: o["kind"] == null ? null : ((Object? v, String p) { final x = _str(v, p); if (!RegExp(r'^(web|android|desktop)$').hasMatch(x)) _bad(p, 'kind must match ^(web|android|desktop)\$, got "$x"'); return x; })(o["kind"], '${p}.kind'),
+      client: o["client"] == null ? null : _str(o["client"], '${p}.client'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => _compact({
+    "name": name == null ? null : name!,
+    "kind": kind == null ? null : kind!,
+    "client": client == null ? null : client!,
+  });
+}
+
+/// `POST /devices/revoke-others` — sign out everywhere else. The calling device is
+/// identified by its credential, never by the request, so a body is neither needed nor
+/// read. The count is informational: a client renders its device list from a fresh `GET
+/// /devices`, never from this number, because a device may have enrolled or been
+/// revoked between the call and the read.
+final class DeviceRevokeOthersResponse {
+  const DeviceRevokeOthersResponse({
+    required this.revoked,
+  });
+
+  /// How many of the caller's devices this call revoked: every live device except the one
+  /// whose credential made the call. 0 means there was nothing to revoke, which is an
+  /// ordinary answer and the answer to a repeat of the same call.
+  final int revoked;
+
+  factory DeviceRevokeOthersResponse.fromJson(Object? v, [String p = "DeviceRevokeOthersResponse"]) {
+    final o = _obj(v, p);
+    return DeviceRevokeOthersResponse(
+      revoked: o["revoked"] == null ? _bad('${p}.revoked', 'required field is missing') : ((Object? v, String p) { final x = _int(v, p); if (x < 0) _bad(p, 'revoked must be >= 0, got $x'); if (x > 9007199254740991) _bad(p, 'revoked must be <= 9007199254740991, got $x'); return x; })(o["revoked"], '${p}.revoked'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => _compact({
+    "revoked": revoked,
   });
 }
 
@@ -2615,6 +2757,8 @@ const Map<String, WireCodec> codecs = {
   "RefreshResponse": WireCodec(RefreshResponse.fromJson, _encRefreshResponse),
   "Device": WireCodec(Device.fromJson, _encDevice),
   "DeviceListResponse": WireCodec(DeviceListResponse.fromJson, _encDeviceListResponse),
+  "DevicePatchRequest": WireCodec(DevicePatchRequest.fromJson, _encDevicePatchRequest),
+  "DeviceRevokeOthersResponse": WireCodec(DeviceRevokeOthersResponse.fromJson, _encDeviceRevokeOthersResponse),
   "MessageSendRequest": WireCodec(MessageSendRequest.fromJson, _encMessageSendRequest),
   "DirectConversationRequest": WireCodec(DirectConversationRequest.fromJson, _encDirectConversationRequest),
   "RosterEntry": WireCodec(RosterEntry.fromJson, _encRosterEntry),
@@ -2659,6 +2803,8 @@ Map<String, dynamic> _encRefreshRequest(Object v) => (v as RefreshRequest).toJso
 Map<String, dynamic> _encRefreshResponse(Object v) => (v as RefreshResponse).toJson();
 Map<String, dynamic> _encDevice(Object v) => (v as Device).toJson();
 Map<String, dynamic> _encDeviceListResponse(Object v) => (v as DeviceListResponse).toJson();
+Map<String, dynamic> _encDevicePatchRequest(Object v) => (v as DevicePatchRequest).toJson();
+Map<String, dynamic> _encDeviceRevokeOthersResponse(Object v) => (v as DeviceRevokeOthersResponse).toJson();
 Map<String, dynamic> _encMessageSendRequest(Object v) => (v as MessageSendRequest).toJson();
 Map<String, dynamic> _encDirectConversationRequest(Object v) => (v as DirectConversationRequest).toJson();
 Map<String, dynamic> _encRosterEntry(Object v) => (v as RosterEntry).toJson();

@@ -894,6 +894,8 @@ func TestSchemaMatchesThePlanColumnForColumn(t *testing.T) {
 			{"created_at", "timestamp with time zone", false},
 			{"last_seen_at", "timestamp with time zone", true},
 			{"revoked_at", "timestamp with time zone", true},
+			{"kind", "text", true},
+			{"client", "text", true},
 		},
 		"conversations": {
 			{"id", "uuid", false},

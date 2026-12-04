@@ -53,13 +53,13 @@ const classify = () => JSON.parse(execFileSync(process.execPath, [GEN, '--classi
 test('today\'s schema classifies exactly as the CANT-74 plan says', () => {
   const c = classify()
   assert.deepEqual(c.serverRoots,
-    ['ServerFrame', 'SyncResponse', 'EnrollResponse', 'RefreshResponse', 'DeviceListResponse', 'RosterResponse', 'LinkPreviewResponse'])
+    ['ServerFrame', 'SyncResponse', 'EnrollResponse', 'RefreshResponse', 'DeviceListResponse', 'DeviceRevokeOthersResponse', 'RosterResponse', 'LinkPreviewResponse'])
   assert.deepEqual(c.clientRoots,
-    ['ClientFrame', 'EnrollRequest', 'RefreshRequest', 'MessageSendRequest', 'DirectConversationRequest', 'CreateGroupRequest', 'LinkPreviewRequest'])
+    ['ClientFrame', 'EnrollRequest', 'RefreshRequest', 'MessageSendRequest', 'DirectConversationRequest', 'CreateGroupRequest', 'LinkPreviewRequest', 'DevicePatchRequest'])
   // Every unreferenced $defs entry is a root, and every root is unreferenced.
   assert.deepEqual([...c.unreferenced].sort(), [...c.serverRoots, ...c.clientRoots].sort())
   assert.deepEqual([...c.clientOpen].sort(),
-    ['ConversationKind', 'DeliveryState', 'ErrorCode', 'ReplyRefKind', 'ResyncReason', 'TranscriptState'])
+    ['ConversationKind', 'DeliveryState', 'DeviceKind', 'ErrorCode', 'ReplyRefKind', 'ResyncReason', 'TranscriptState'])
   assert.deepEqual(c.closedEverywhere, ['TypingState'])
   // Seven non-enum types are reachable from both sides today. That is normal,
   // stays legal, and neither rule touches them.
@@ -233,7 +233,9 @@ test('Go enum blocks and inline oneOf guards are byte-identical to origin/main, 
   // The delta CANT-74 names, and nothing else. Once this branch is on main the
   // sets below are simply empty differences, and any LATER change to what the
   // Go emitter produces for an enum fails here until a person names it.
-  const ALLOWED_ADDED = new Set(['ResyncReason'])
+  // CANT-393: `DeviceKind` is a new client-open enum on the server-emitted
+  // `Device`; once this is on main it is on both sides and falls through.
+  const ALLOWED_ADDED = new Set(['ResyncReason', 'DeviceKind'])
   // CANT-255: `ConversationKind` gains `self`. Its block is compared with main's
   // block plus exactly the three insertions that value makes; every other block
   // is byte-identical. Once this is on main the block matches main's and the
