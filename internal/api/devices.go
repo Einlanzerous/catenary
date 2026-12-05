@@ -15,10 +15,14 @@ package api
 // R6's Deprovision needs — is deliberately not reachable from here.
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
 
+	"github.com/magos/catenary/internal/store"
+	"github.com/magos/catenary/internal/wire"
 	"github.com/magos/catenary/internal/wireview"
 )
 
@@ -96,6 +100,67 @@ func revokeDeviceHandler(d Deps) http.HandlerFunc {
 		// their phone still works.
 		d.Logger.InfoContext(r.Context(), "device revoke",
 			"viewer_id", viewer, "device_id", deviceID, "changed", revoked)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// maxDevicePatchBody bounds a PATCH body; three short fields fit in a fraction.
+const maxDevicePatchBody = 4 << 10
+
+// patchDeviceHandler serves PATCH /devices/{id} (CANT-394): the install renames
+// itself and reports its kind and client.
+//
+// THE SAME SINGLE ANSWER AS REVOKE. Not yours, unknown and revoked all return
+// 204, so the route is no oracle for device ids on other accounts; the
+// ownership predicate is in the store's WHERE clause. A malformed id, an empty
+// body, an empty or over-long name, a kind outside the three, or a bad client
+// label is a 400 with enrollment's message shape.
+func patchDeviceHandler(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		viewer, ok := d.CallerID(r)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "unauthorized"})
+			return
+		}
+		deviceID, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "id is not a valid device id"})
+			return
+		}
+		var req wire.DevicePatchRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDevicePatchBody)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "device patch is not a valid DevicePatchRequest"})
+			return
+		}
+
+		changed, err := d.UpdateOwnDevice(r.Context(), viewer, deviceID,
+			store.DevicePatch{Name: req.Name, Kind: req.Kind, Client: req.Client})
+		switch {
+		case errors.Is(err, store.ErrDevicePatchEmpty):
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "device patch must carry name, kind or client"})
+			return
+		case errors.Is(err, store.ErrDeviceNameRequired):
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "name must be 1 to 128 bytes"})
+			return
+		case errors.Is(err, store.ErrDeviceKindInvalid):
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "kind must be web, android or desktop"})
+			return
+		case errors.Is(err, store.ErrDeviceClientInvalid):
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "client must be 1 to 64 bytes"})
+			return
+		case err != nil:
+			d.Logger.ErrorContext(r.Context(), "device patch failed",
+				"viewer_id", viewer, "device_id", deviceID, "error", err)
+			writeJSON(w, http.StatusInternalServerError, serverError(err, "device patch failed"))
+			return
+		}
+		d.Logger.InfoContext(r.Context(), "device report",
+			"viewer_id", viewer, "device_id", deviceID, "changed", changed)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
