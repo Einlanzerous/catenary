@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/magos/catenary/internal/wire"
 	"github.com/magos/catenary/internal/wireview"
 )
 
@@ -97,5 +98,33 @@ func revokeDeviceHandler(d Deps) http.HandlerFunc {
 		d.Logger.InfoContext(r.Context(), "device revoke",
 			"viewer_id", viewer, "device_id", deviceID, "changed", revoked)
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// revokeOtherDevicesHandler serves POST /devices/revoke-others (CANT-395):
+// sign out everywhere else.
+//
+// THE ACCOUNT AND THE DEVICE TO KEEP COME FROM THE CREDENTIAL, via Deps.Caller.
+// The request has no body that is read, so there is nothing to substitute. A bot
+// has no device; the store answers 0 for it and touches nothing.
+//
+// 200 WITH THE COUNT, unlike the per-device revoke's 204, because the response
+// is the one place a client learns how many devices were signed out. A client
+// still renders its list from a fresh GET /devices, never from this number.
+func revokeOtherDevicesHandler(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		caller, ok := d.Caller(r)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "unauthorized"})
+			return
+		}
+		n, err := d.RevokeOtherDevices(r.Context(), caller.UserID, caller.DeviceID)
+		if err != nil {
+			d.Logger.ErrorContext(r.Context(), "revoke other devices failed",
+				"viewer_id", caller.UserID, "device_id", caller.DeviceID, "error", err)
+			writeJSON(w, http.StatusInternalServerError, serverError(err, "revoke other devices failed"))
+			return
+		}
+		writeJSON(w, http.StatusOK, wire.DeviceRevokeOthersResponse{Revoked: n})
 	}
 }
