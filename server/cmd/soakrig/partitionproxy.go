@@ -19,6 +19,7 @@ package main
 import (
 	"io"
 	"net"
+	"strings"
 	"sync"
 )
 
@@ -171,3 +172,10 @@ func (p *partitionProxy) close() {
 	_ = p.ln.Close()
 	p.severAll()
 }
+
+// targetHost strips the http:// a harness base URL carries, for a proxy
+// that dials the raw TCP address. It lives here rather than beside its
+// first caller in idle_test.go because converge.go calls it too, and a
+// non-test file that reaches a test-only function builds under `go test`
+// and `go vet` but not under `go build` (CANT-401).
+func targetHost(baseURL string) string { return strings.TrimPrefix(baseURL, "http://") }

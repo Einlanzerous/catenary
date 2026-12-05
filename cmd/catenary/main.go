@@ -373,6 +373,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 	// which is why the revoke seam is RevokeOwnDevice and not RevokeDevice.
 	var devicesFn func(context.Context, uuid.UUID) ([]store.DeviceRow, error)
 	var revokeOwnDeviceFn func(context.Context, uuid.UUID, uuid.UUID) (bool, error)
+	var updateOwnDeviceFn func(context.Context, uuid.UUID, uuid.UUID, store.DevicePatch) (bool, error)
 	var revokeOtherDevicesFn func(context.Context, uuid.UUID, uuid.UUID) (int64, error)
 	// CANT-22: the socket's three seams, all off the same condition. The
 	// upgrade calls the SAME Authenticate the REST adapter above calls — one
@@ -420,6 +421,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 		refreshFn = st.RotateRefreshProposing
 		devicesFn = st.DevicesFor
 		revokeOwnDeviceFn = st.RevokeOwnDevice
+		updateOwnDeviceFn = st.UpdateOwnDevice
 		revokeOtherDevicesFn = st.RevokeOtherDevices
 		authenticateFn = st.Authenticate
 		helloFn = st.Hello
@@ -535,6 +537,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 			Devices:            devicesFn,
 			RevokeOwnDevice:    revokeOwnDeviceFn,
 			RevokeOtherDevices: revokeOtherDevicesFn,
+			UpdateOwnDevice:    updateOwnDeviceFn,
 			Version:            buildVersion(),
 			Commit:             commit,
 
