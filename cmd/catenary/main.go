@@ -374,6 +374,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 	var devicesFn func(context.Context, uuid.UUID) ([]store.DeviceRow, error)
 	var revokeOwnDeviceFn func(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	var updateOwnDeviceFn func(context.Context, uuid.UUID, uuid.UUID, store.DevicePatch) (bool, error)
+	var revokeOtherDevicesFn func(context.Context, uuid.UUID, uuid.UUID) (int64, error)
 	// CANT-22: the socket's three seams, all off the same condition. The
 	// upgrade calls the SAME Authenticate the REST adapter above calls — one
 	// seam, two transports, so a revoked device is refused at both doors by
@@ -421,6 +422,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 		devicesFn = st.DevicesFor
 		revokeOwnDeviceFn = st.RevokeOwnDevice
 		updateOwnDeviceFn = st.UpdateOwnDevice
+		revokeOtherDevicesFn = st.RevokeOtherDevices
 		authenticateFn = st.Authenticate
 		helloFn = st.Hello
 		sendFn = st.SendMessage
@@ -532,11 +534,12 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 			Enroll:   enrollFn,
 			Refresh:  refreshFn,
 
-			Devices:         devicesFn,
-			RevokeOwnDevice: revokeOwnDeviceFn,
-			UpdateOwnDevice: updateOwnDeviceFn,
-			Version:         buildVersion(),
-			Commit:          commit,
+			Devices:            devicesFn,
+			RevokeOwnDevice:    revokeOwnDeviceFn,
+			RevokeOtherDevices: revokeOtherDevicesFn,
+			UpdateOwnDevice:    updateOwnDeviceFn,
+			Version:            buildVersion(),
+			Commit:             commit,
 
 			Authenticate:  authenticateFn,
 			Hello:         helloFn,

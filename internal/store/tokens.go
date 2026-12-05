@@ -788,7 +788,8 @@ func (s *Store) RevokeDevice(ctx context.Context, deviceID uuid.UUID) (bool, err
 }
 
 // publishRevocation is the notify half of a device revocation, shared by the
-// two revocations in this file.
+// two revocations in this file and by RevokeOtherDevices (devices_others.go,
+// CANT-395), once per device it revokes.
 //
 // IT TAKES THE TRANSACTION RATHER THAN THE POOL, and that is the whole point of
 // it being a function. The property CANT-18's ruling 2 asks for is that the

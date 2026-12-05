@@ -121,6 +121,11 @@ type Deps struct {
 	// UpdateOwnDevice is CANT-394's PATCH, scoped the same way.
 	UpdateOwnDevice func(ctx context.Context, viewer, deviceID uuid.UUID, p store.DevicePatch) (bool, error)
 
+	// RevokeOtherDevices serves POST /devices/revoke-others (CANT-395) —
+	// store.RevokeOtherDevices. The account and the device to keep both come
+	// from the credential (Deps.Caller), never from the request.
+	RevokeOtherDevices func(ctx context.Context, viewer, keep uuid.UUID) (int64, error)
+
 	// The socket. Authenticate, Hello and Send together register GET /ws; if
 	// any is nil the route does not exist — the same safe absence as CallerID,
 	// for the same reason. CANT-22.
@@ -364,6 +369,9 @@ func NewRouter(d Deps) http.Handler {
 	}
 	if d.UpdateOwnDevice != nil && d.CallerID != nil {
 		mux.HandleFunc("PATCH /devices/{id}", patchDeviceHandler(d))
+	}
+	if d.RevokeOtherDevices != nil && d.Caller != nil {
+		mux.HandleFunc("POST /devices/revoke-others", revokeOtherDevicesHandler(d))
 	}
 
 	// CANT-75. Both need a full Caller (device or bot), and the send route
