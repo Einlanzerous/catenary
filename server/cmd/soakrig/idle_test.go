@@ -140,10 +140,6 @@ func isUpgradeLine(line string) bool {
 	return strings.HasPrefix(line, "GET /ws ") || strings.HasPrefix(line, "GET /ws?")
 }
 
-// targetHost strips the http:// a harness base URL carries, for a proxy
-// that dials the raw TCP address.
-func targetHost(baseURL string) string { return strings.TrimPrefix(baseURL, "http://") }
-
 func TestIdleAgainstALocalServer(t *testing.T) {
 	dbURL := soakDBFixture(t)
 	h := startLocalServer(t, dbURL)
