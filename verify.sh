@@ -301,6 +301,12 @@ step "R4 · Go"
 [ ! -s "$LOGDIR/v-fmt-server.log" ]; result $? "gofmt -l server/ is empty$( [ -s "$LOGDIR/v-fmt-server.log" ] && printf ' (%s)' "$(tr '\n' ' ' <"$LOGDIR/v-fmt-server.log")" )"
 (cd "$ROOT/server" && go vet ./...) >"$LOGDIR/v-vet-server.log" 2>&1
 result $? "go vet"
+# CANT-401: `go vet` and `go test` compile a package together with its _test.go
+# files, so a non-test file calling a test-only helper passes both and still
+# fails `go build`. soakrig sat unbuildable that way from CANT-188 until a drill
+# needed the binary. Building server/ as binaries is the only check that sees it.
+(cd "$ROOT/server" && go build -o /dev/null ./...) >"$LOGDIR/v-build-server.log" 2>&1
+result $? "go build server/ (the binaries, without their tests)"
 # CANT-11: verify.sh used to run `go test ./...` for spike/r6-purser only, while
 # CLAUDE.md's Testing section names it for the whole tree. If CI ran it and this
 # did not, the two would diverge on the first Go test anyone wrote here — and
