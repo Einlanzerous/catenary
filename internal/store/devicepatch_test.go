@@ -106,6 +106,9 @@ func lastSeen(t *testing.T, e Enrollment, st *Store) *time.Time {
 	return at
 }
 
+// waitLastSeen blocks until every in-flight last_seen_at write has finished.
+func waitLastSeen() { lastSeenWrites.wg.Wait() }
+
 func forgetThrottle(id uuid.UUID) {
 	lastSeenWrites.Lock()
 	delete(lastSeenWrites.at, id)
@@ -126,6 +129,7 @@ func TestAuthenticateWritesLastSeenOnceForABurst(t *testing.T) {
 	if _, err := st.Authenticate(ctx, e.Access.Plaintext); err != nil {
 		t.Fatal(err)
 	}
+	waitLastSeen()
 	if lastSeen(t, e, st) == nil {
 		t.Fatal("the first authenticated request did not write last_seen_at")
 	}
@@ -138,6 +142,7 @@ func TestAuthenticateWritesLastSeenOnceForABurst(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	waitLastSeen()
 	if got := lastSeen(t, e, st); got == nil || !got.Equal(sentinel) {
 		t.Errorf("last_seen_at = %v after the burst, want the sentinel %v — a later request wrote through the throttle", got, sentinel)
 	}
@@ -158,6 +163,7 @@ func TestLastSeenUpdateIsConditionalOnTheInterval(t *testing.T) {
 	if _, err := st.Authenticate(ctx, e.Access.Plaintext); err != nil {
 		t.Fatal(err)
 	}
+	waitLastSeen()
 	if got := lastSeen(t, e, st); got == nil || !got.Equal(recent) {
 		t.Errorf("last_seen_at = %v, want %v unchanged inside the interval", got, recent)
 	}
@@ -170,6 +176,7 @@ func TestLastSeenUpdateIsConditionalOnTheInterval(t *testing.T) {
 	if _, err := st.Authenticate(ctx, e.Access.Plaintext); err != nil {
 		t.Fatal(err)
 	}
+	waitLastSeen()
 	if got := lastSeen(t, e, st); got == nil || !got.After(old) {
 		t.Errorf("last_seen_at = %v, want advanced past %v", got, old)
 	}
@@ -191,6 +198,7 @@ func TestARevokedDeviceNeverAdvancesLastSeen(t *testing.T) {
 	}
 	forgetThrottle(e.DeviceID)
 	st.touchDevice(ctx, e.DeviceID, time.Now())
+	waitLastSeen()
 	if got := lastSeen(t, e, st); got != nil {
 		t.Errorf("a revoked device's last_seen_at advanced to %v", got)
 	}
@@ -207,5 +215,35 @@ func TestALastSeenWriteFailureDoesNotFailAuthentication(t *testing.T) {
 	}
 	if _, err := st.Authenticate(ctx, e.Access.Plaintext); err != nil {
 		t.Errorf("a failed last-seen write failed the request: %v", err)
+	}
+	waitLastSeen()
+	lastSeenWrites.Lock()
+	_, kept := lastSeenWrites.at[e.DeviceID]
+	lastSeenWrites.Unlock()
+	if kept {
+		t.Error("a failed write left its throttle entry, so the next request would not retry")
+	}
+}
+
+// After a restart the stored value can still be inside the interval; the entry
+// is rewound so the retry is a minute away rather than a full interval.
+func TestARefusedLastSeenWriteRetriesSoonerThanTheInterval(t *testing.T) {
+	ctx, pool := freshDB(t)
+	st := New(pool, DefaultLimits(), discardLogger())
+	e := enrolled(ctx, t, st, pool, "ada")
+	recent := time.Now().Add(-4 * time.Minute).UTC().Truncate(time.Second)
+	if _, err := pool.Exec(ctx, `UPDATE devices SET last_seen_at = $2 WHERE id = $1`, e.DeviceID, recent); err != nil {
+		t.Fatal(err)
+	}
+	forgetThrottle(e.DeviceID)
+	now := time.Now()
+	st.touchDevice(ctx, e.DeviceID, now)
+	waitLastSeen()
+
+	lastSeenWrites.Lock()
+	at := lastSeenWrites.at[e.DeviceID]
+	lastSeenWrites.Unlock()
+	if want := now.Add(-(LastSeenInterval - lastSeenRetryAfter)); !at.Equal(want) {
+		t.Errorf("throttle entry = %v, want rewound to %v", at, want)
 	}
 }

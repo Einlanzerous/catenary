@@ -365,21 +365,39 @@ const LastSeenInterval = 5 * time.Minute
 // this write in tokens.go and nowhere else, and a per-Store field would mean
 // editing store.go's struct. The key is a device id, unique across stores and
 // databases, so two Stores in one process (only tests build that) cannot
-// collide. It holds one small entry per device that ever authenticated, which
-// is a few per person in a group of about thirty.
+// collide.
+//
+// BOUNDED, per the ruling: once it holds more than lastSeenPruneAbove entries,
+// entries older than the interval are dropped on the next insert.
 var lastSeenWrites = struct {
 	sync.Mutex
 	at map[uuid.UUID]time.Time
+	wg sync.WaitGroup // in-flight writes, for tests to wait on
 }{at: map[uuid.UUID]time.Time{}}
 
+const (
+	lastSeenPruneAbove   = 1024
+	lastSeenWriteTimeout = 3 * time.Second
+	// lastSeenRetryAfter is how soon a device whose write the SQL condition
+	// refused (the stored value is still inside the interval, as after a
+	// restart) tries again, so the stored value cannot trail the real last
+	// request by close to two intervals.
+	lastSeenRetryAfter = time.Minute
+)
+
 // touchDevice records that a device just authenticated, at most once per
-// LastSeenInterval.
+// LastSeenInterval, and never makes the request wait for it.
 //
 // THE THROTTLE ONLY SAVES ROUND TRIPS; IT DECIDES NOTHING ABOUT ACCESS. It runs
 // after every refusal above has passed, so a revoked device never reaches it,
 // and its UPDATE also names `revoked_at IS NULL` and the interval itself, so a
 // stale map entry, a restart or a second replica cannot advance a revoked
 // device's value or write it more often than the interval.
+//
+// THE WRITE RUNS ON A GOROUTINE WITH A CONTEXT DETACHED FROM THE REQUEST AND A
+// SHORT TIMEOUT. The response never waits on it (not even behind a lock an
+// offboard holds on the row), and a client that hangs up mid-write cannot turn
+// a healthy write into a warning.
 //
 // A FAILED WRITE IS LOGGED AND NEVER FAILS THE REQUEST. A last-seen display is
 // not worth a 500, and the entry is dropped so the next request tries again.
@@ -389,20 +407,42 @@ func (s *Store) touchDevice(ctx context.Context, deviceID uuid.UUID, now time.Ti
 		lastSeenWrites.Unlock()
 		return
 	}
+	if len(lastSeenWrites.at) > lastSeenPruneAbove {
+		for id, at := range lastSeenWrites.at {
+			if now.Sub(at) >= LastSeenInterval {
+				delete(lastSeenWrites.at, id)
+			}
+		}
+	}
 	lastSeenWrites.at[deviceID] = now
+	lastSeenWrites.wg.Add(1)
 	lastSeenWrites.Unlock()
 
-	_, err := s.pool.Exec(ctx, `
-		UPDATE devices SET last_seen_at = now()
-		 WHERE id = $1 AND revoked_at IS NULL
-		   AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => $2))`,
-		deviceID, LastSeenInterval.Seconds())
-	if err != nil {
-		lastSeenWrites.Lock()
-		delete(lastSeenWrites.at, deviceID)
-		lastSeenWrites.Unlock()
-		s.logger.WarnContext(ctx, "device last seen write failed", "device_id", deviceID, "error", err)
-	}
+	wctx := context.WithoutCancel(ctx)
+	go func() {
+		defer lastSeenWrites.wg.Done()
+		wctx, cancel := context.WithTimeout(wctx, lastSeenWriteTimeout)
+		defer cancel()
+
+		tag, err := s.pool.Exec(wctx, `
+			UPDATE devices SET last_seen_at = now()
+			 WHERE id = $1 AND revoked_at IS NULL
+			   AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => $2))`,
+			deviceID, LastSeenInterval.Seconds())
+		switch {
+		case err != nil:
+			lastSeenWrites.Lock()
+			delete(lastSeenWrites.at, deviceID)
+			lastSeenWrites.Unlock()
+			s.logger.WarnContext(wctx, "device last seen write failed", "device_id", deviceID, "error", err)
+		case tag.RowsAffected() == 0:
+			// The stored value is still inside the interval. Rewind the entry
+			// so the retry comes in lastSeenRetryAfter and not a full interval.
+			lastSeenWrites.Lock()
+			lastSeenWrites.at[deviceID] = now.Add(-(LastSeenInterval - lastSeenRetryAfter))
+			lastSeenWrites.Unlock()
+		}
+	}()
 }
 
 // IssueEnrollmentToken mints the bootstrap credential for one person, opening
