@@ -29,6 +29,15 @@ func Device(d store.DeviceRow) wire.Device {
 		at := wire.Timestamp(d.RevokedAt.UTC().Format(TimeLayout))
 		out.RevokedAt = &at
 	}
+	if d.Kind != nil {
+		k := wire.DeviceKind(*d.Kind)
+		out.Kind = &k
+	}
+	out.Client = d.Client
+	if d.LastSeenAt != nil {
+		at := wire.Timestamp(d.LastSeenAt.UTC().Format(TimeLayout))
+		out.LastSeenAt = &at
+	}
 	return out
 }
 

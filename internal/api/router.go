@@ -118,6 +118,8 @@ type Deps struct {
 	// store's WHERE clause, so this package decides nothing.
 	Devices         func(ctx context.Context, viewer uuid.UUID) ([]store.DeviceRow, error)
 	RevokeOwnDevice func(ctx context.Context, viewer, deviceID uuid.UUID) (bool, error)
+	// UpdateOwnDevice is CANT-394's PATCH, scoped the same way.
+	UpdateOwnDevice func(ctx context.Context, viewer, deviceID uuid.UUID, p store.DevicePatch) (bool, error)
 
 	// The socket. Authenticate, Hello and Send together register GET /ws; if
 	// any is nil the route does not exist — the same safe absence as CallerID,
@@ -359,6 +361,9 @@ func NewRouter(d Deps) http.Handler {
 	}
 	if d.RevokeOwnDevice != nil && d.CallerID != nil {
 		mux.HandleFunc("POST /devices/{id}/revoke", revokeDeviceHandler(d))
+	}
+	if d.UpdateOwnDevice != nil && d.CallerID != nil {
+		mux.HandleFunc("PATCH /devices/{id}", patchDeviceHandler(d))
 	}
 
 	// CANT-75. Both need a full Caller (device or bot), and the send route

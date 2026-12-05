@@ -24,6 +24,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -348,8 +349,60 @@ func (s *Store) Authenticate(ctx context.Context, presented string) (Caller, err
 
 	if deviceID != nil {
 		c.DeviceID = *deviceID
+		s.touchDevice(ctx, *deviceID, now)
 	}
 	return c, nil
+}
+
+// LastSeenInterval is the most often one device's last_seen_at is written —
+// CANT-365 ruling 3.
+const LastSeenInterval = 5 * time.Minute
+
+// lastSeenWrites is the in-process half of the last_seen_at throttle: the last
+// time this process attempted a write for each device.
+//
+// A PACKAGE VARIABLE, AND THE REASON IS THE SCOPE OF THE EDIT. The ruling puts
+// this write in tokens.go and nowhere else, and a per-Store field would mean
+// editing store.go's struct. The key is a device id, unique across stores and
+// databases, so two Stores in one process (only tests build that) cannot
+// collide. It holds one small entry per device that ever authenticated, which
+// is a few per person in a group of about thirty.
+var lastSeenWrites = struct {
+	sync.Mutex
+	at map[uuid.UUID]time.Time
+}{at: map[uuid.UUID]time.Time{}}
+
+// touchDevice records that a device just authenticated, at most once per
+// LastSeenInterval.
+//
+// THE THROTTLE ONLY SAVES ROUND TRIPS; IT DECIDES NOTHING ABOUT ACCESS. It runs
+// after every refusal above has passed, so a revoked device never reaches it,
+// and its UPDATE also names `revoked_at IS NULL` and the interval itself, so a
+// stale map entry, a restart or a second replica cannot advance a revoked
+// device's value or write it more often than the interval.
+//
+// A FAILED WRITE IS LOGGED AND NEVER FAILS THE REQUEST. A last-seen display is
+// not worth a 500, and the entry is dropped so the next request tries again.
+func (s *Store) touchDevice(ctx context.Context, deviceID uuid.UUID, now time.Time) {
+	lastSeenWrites.Lock()
+	if prev, ok := lastSeenWrites.at[deviceID]; ok && now.Sub(prev) < LastSeenInterval {
+		lastSeenWrites.Unlock()
+		return
+	}
+	lastSeenWrites.at[deviceID] = now
+	lastSeenWrites.Unlock()
+
+	_, err := s.pool.Exec(ctx, `
+		UPDATE devices SET last_seen_at = now()
+		 WHERE id = $1 AND revoked_at IS NULL
+		   AND (last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => $2))`,
+		deviceID, LastSeenInterval.Seconds())
+	if err != nil {
+		lastSeenWrites.Lock()
+		delete(lastSeenWrites.at, deviceID)
+		lastSeenWrites.Unlock()
+		s.logger.WarnContext(ctx, "device last seen write failed", "device_id", deviceID, "error", err)
+	}
 }
 
 // IssueEnrollmentToken mints the bootstrap credential for one person, opening
@@ -745,15 +798,17 @@ func publishRevocationPayload(ctx context.Context, tx pgx.Tx, p RevocationPayloa
 // never served, listed or counted. RevokedAt is nil for a live device, which is
 // the encoding the wire uses too: absent means live.
 //
-// last_seen_at, kind and client are not carried here yet. The wire's Device has
-// all three as optional fields (CANT-393); the row gains them with the
-// migration and the writers that make them true (CANT-394), because a column
-// nothing writes would put "never" against every row.
+// Kind, Client and LastSeenAt are nil until something has written them: Kind
+// and Client by the install's own PATCH (CANT-394), LastSeenAt by Authenticate.
+// Nil is "never", which an older client that reports nothing leaves in place.
 type DeviceRow struct {
-	ID        uuid.UUID
-	Name      string
-	CreatedAt time.Time
-	RevokedAt *time.Time
+	ID         uuid.UUID
+	Name       string
+	CreatedAt  time.Time
+	RevokedAt  *time.Time
+	Kind       *string
+	Client     *string
+	LastSeenAt *time.Time
 }
 
 // DevicesFor lists one account's devices, oldest first, revoked ones included.
@@ -772,7 +827,7 @@ type DeviceRow struct {
 // omitting them.
 func (s *Store) DevicesFor(ctx context.Context, userID uuid.UUID) ([]DeviceRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, created_at, revoked_at
+		SELECT id, name, created_at, revoked_at, kind, client, last_seen_at
 		  FROM devices
 		 WHERE user_id = $1
 		 ORDER BY created_at, id`, userID)
@@ -781,7 +836,7 @@ func (s *Store) DevicesFor(ctx context.Context, userID uuid.UUID) ([]DeviceRow, 
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DeviceRow, error) {
 		var d DeviceRow
-		err := r.Scan(&d.ID, &d.Name, &d.CreatedAt, &d.RevokedAt)
+		err := r.Scan(&d.ID, &d.Name, &d.CreatedAt, &d.RevokedAt, &d.Kind, &d.Client, &d.LastSeenAt)
 		return d, err
 	})
 	if err != nil {
@@ -833,5 +888,79 @@ func (s *Store) RevokeOwnDevice(ctx context.Context, userID, deviceID uuid.UUID)
 		return false, fmt.Errorf("store: commit: %w", err)
 	}
 	s.logger.InfoContext(ctx, "device revoked by its owner", "device_id", deviceID, "user_id", userID)
+	return true, nil
+}
+
+// MaxDeviceClientBytes bounds the short label an install gives itself. The same
+// number as 0016's CHECK, and refused here first so an over-long label is a 400
+// and not a constraint violation.
+const MaxDeviceClientBytes = 64
+
+// The ways an own-device PATCH is refused as a malformed request. Each is the
+// caller's own mistake, so each is a 400 and none says anything about whether a
+// device exists.
+var (
+	// ErrDevicePatchEmpty is a PATCH that names no field.
+	ErrDevicePatchEmpty = errors.New("store: device patch names no field")
+	// ErrDeviceKindInvalid is a kind outside web, android and desktop.
+	ErrDeviceKindInvalid = errors.New("store: device kind is not web, android or desktop")
+	// ErrDeviceClientInvalid is an empty client label or one over
+	// MaxDeviceClientBytes.
+	ErrDeviceClientInvalid = errors.New("store: device client must be 1 to 64 bytes")
+)
+
+// DevicePatch is the own-device PATCH. A nil field is left as it is, and there
+// is no way to say "clear": a PATCH never removes a kind or client once
+// reported.
+type DevicePatch struct {
+	Name   *string
+	Kind   *string
+	Client *string
+}
+
+// UpdateOwnDevice renames the caller's own device and records the kind and
+// client it reports, CANT-394.
+//
+// THE OWNERSHIP PREDICATE IS IN THE WRITE, on RevokeOwnDevice's reasoning:
+// `user_id = $` sits in the WHERE clause so no second caller can forget it.
+// NOT YOURS, UNKNOWN AND REVOKED ARE ONE ANSWER — false with no error — for the
+// same reason, and a revoked device is not updated: a dead credential has no
+// business editing its row. Validation errors are returned before the pool is
+// touched, so they too say nothing about which ids exist.
+//
+// Absent fields are left unchanged through COALESCE; since a nil never clears,
+// the statement cannot null a column.
+func (s *Store) UpdateOwnDevice(ctx context.Context, userID, deviceID uuid.UUID, p DevicePatch) (bool, error) {
+	if p.Name == nil && p.Kind == nil && p.Client == nil {
+		return false, ErrDevicePatchEmpty
+	}
+	if p.Name != nil && (*p.Name == "" || len(*p.Name) > MaxDeviceNameBytes) {
+		return false, ErrDeviceNameRequired
+	}
+	if p.Kind != nil {
+		switch *p.Kind {
+		case "web", "android", "desktop":
+		default:
+			return false, ErrDeviceKindInvalid
+		}
+	}
+	if p.Client != nil && (*p.Client == "" || len(*p.Client) > MaxDeviceClientBytes) {
+		return false, ErrDeviceClientInvalid
+	}
+
+	var id uuid.UUID
+	err := s.pool.QueryRow(ctx, `
+		UPDATE devices
+		   SET name   = COALESCE($3, name),
+		       kind   = COALESCE($4, kind),
+		       client = COALESCE($5, client)
+		 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+		 RETURNING id`, deviceID, userID, p.Name, p.Kind, p.Client).Scan(&id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("store: update own device: %w", err)
+	}
 	return true, nil
 }
