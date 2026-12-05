@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.0](https://github.com/Einlanzerous/catenary/compare/v0.26.0...v0.27.0) (2026-12-05)
+
+
+### Features
+
+* CANT-394 — own-device PATCH, device kind/client/last seen, throttled last_seen_at ([#300](https://github.com/Einlanzerous/catenary/issues/300)) ([4e9fd28](https://github.com/Einlanzerous/catenary/commit/4e9fd28e01bd19074bf5c3b28b3b900e170fefcb))
+* CANT-395 — sign out everywhere else: POST /devices/revoke-others ([#299](https://github.com/Einlanzerous/catenary/issues/299)) ([f21c955](https://github.com/Einlanzerous/catenary/commit/f21c95547e7426a8ecbd138c3e6c9d91e291b51b))
+
+
+### Bug Fixes
+
+* CANT-401 — soakrig builds again; verify.sh builds server/ binaries ([#298](https://github.com/Einlanzerous/catenary/issues/298)) ([f3b33be](https://github.com/Einlanzerous/catenary/commit/f3b33beda945d8b073169e6ffbe94df0119e8de7))
+
 ## [0.26.0](https://github.com/Einlanzerous/catenary/compare/v0.25.0...v0.26.0) (2026-12-04)
 
 
