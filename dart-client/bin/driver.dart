@@ -15,10 +15,12 @@
 /// never holds up a `status`. Nothing else is ever written to stdout; the
 /// transport's own log, when asked for, goes to stderr.
 ///
-/// ALL THIRTEEN COMMANDS: start, send, read, compose, composeImage,
-/// composeVoice, outbox, sever, blackhole, catchup, status, snapshot and stop.
-/// Eleven are each as the driver.ts header states it; `composeImage` (CANT-316)
-/// and `composeVoice` (CANT-318) are Dart-only and driver.ts has no
+/// ALL NINETEEN COMMANDS: start, send, read, compose, composeImage,
+/// composeVoice, outbox, sever, blackhole, catchup, status, snapshot, stop and
+/// the six device ones. Eleven are each as the driver.ts header states it;
+/// `composeImage` (CANT-316), `composeVoice` (CANT-318) and `devicesOpen`,
+/// `devices`, `deviceRename`, `deviceReport`, `deviceRevoke` and
+/// `deviceRevokeOthers` (CANT-397) are Dart-only and driver.ts has no
 /// counterpart.
 ///
 /// `Kill` IS NOT A COMMAND. It is SIGKILL on this process, sent from Go, and
@@ -232,6 +234,24 @@ Future<void> main(List<String> argv) async {
   TcpProxy? proxy;
   var proxyTarget = '';
 
+  DeviceBook? book;
+  DeviceBook needBook() => book ?? (throw const DriverError('NotStarted', 'driver: no device book is open; send devicesOpen first'));
+
+  // What the book holds after an action, and what the action came to.
+  Map<String, Object?> deviceAnswer(DeviceAction a) => {
+        'outcome': switch (a) {
+          DeviceActionShown() => 'shown',
+          DeviceActionFailed(:final cause) => switch (cause) {
+              DeviceRefused(:final status) => 'refused:$status',
+              _ => 'unreachable',
+            },
+          DeviceActionUnread() => 'unread',
+        },
+        if (a is DeviceActionShown && a.revoked != null) 'revoked': a.revoked,
+        'loaded': needBook().loaded,
+        'devices': [for (final d in needBook().devices) d.toJson()],
+      };
+
   Transport need() => transport ?? (throw const DriverError('NotStarted', 'driver: no transport is running; send start first'));
 
   final handlers = <String, Future<Object?> Function(Map<String, Object?> args)>{
@@ -411,6 +431,45 @@ Future<void> main(List<String> argv) async {
         'wipes': journal.wipes,
       };
     },
+    // THE DEVICE CALLS (CANT-397): the real `DeviceBook` over the real
+    // `DevicesApi`, answering what it holds after each action so a rig can
+    // check a failed call changed nothing. `devicesOpen` names the server and
+    // the credential and does not touch the transport, so the book needs no
+    // `start`. Dart-only; driver.ts has no counterpart.
+    'devicesOpen': (args) async {
+      final credential = args['credential']! as Map<String, Object?>;
+      book = DeviceBook(DevicesApi(
+        baseUrl: args['baseUrl']! as String,
+        credential: HeldCredential(Credential(
+          userId: credential['userId']! as String,
+          deviceId: credential['deviceId']! as String,
+          accessToken: credential['accessToken']! as String,
+        )),
+      ));
+      return const <String, Object?>{};
+    },
+    'devices': (_) async => deviceAnswer(await needBook().refresh()),
+    'deviceRename': (args) async {
+      final id = args['id'], name = args['name'];
+      if (id is! String || name is! String) throw const DriverError('BadArgs', 'driver: deviceRename takes {id, name}');
+      return deviceAnswer(await needBook().rename(id, name));
+    },
+    'deviceReport': (args) async {
+      final id = args['id'];
+      if (id is! String) throw const DriverError('BadArgs', 'driver: deviceReport takes {id, kind?, client?}');
+      final kind = args['kind'] as String?;
+      return deviceAnswer(await needBook().report(
+        id,
+        kind: kind == null ? null : DeviceKind.values.firstWhere((k) => k.wire == kind && k != DeviceKind.unknown, orElse: () => throw DriverError('BadArgs', 'driver: no device kind $kind')),
+        client: args['client'] as String?,
+      ));
+    },
+    'deviceRevoke': (args) async {
+      final id = args['id'];
+      if (id is! String) throw const DriverError('BadArgs', 'driver: deviceRevoke takes {id}');
+      return deviceAnswer(await needBook().revoke(id));
+    },
+    'deviceRevokeOthers': (_) async => deviceAnswer(await needBook().revokeOthers()),
     'stop': (_) async {
       closeBox();
       transport?.stop();

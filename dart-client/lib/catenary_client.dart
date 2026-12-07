@@ -14,6 +14,7 @@ export 'src/conversations_api.dart';
 export 'src/credential.dart';
 export 'src/credential_store.dart';
 export 'src/db.dart';
+export 'src/devices_api.dart';
 export 'src/enroll.dart';
 export 'src/faults.dart';
 export 'src/hold.dart';
