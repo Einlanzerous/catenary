@@ -22,7 +22,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { IDBFactory } from 'fake-indexeddb'
 import { restartAfterEnrollment, SESSION_NOT_STARTED_TEXT } from '@/enrolled'
-import { accountState, configureAccount, CREDENTIAL_NOT_STORED_TEXT, credentialStore, login, onEnrolled } from '@/account'
+import {
+  accountState, configureAccount, CREDENTIAL_NOT_STORED_TEXT, credentialStore, LOAD_FAILED_TEXT, LOAD_REFUSED_TEXT, loadDevices, login, onEnrolled,
+  renameDevice, reportDevice, revokeDevice, revokeOtherDevices,
+} from '@/account'
+import { describeBrowser, isUnused, metaLine } from '@/devices'
+import type { Device } from '@/wire/generated'
 import {
   enrollCredential, MemoryCredentialStore, type CredentialStore, type IdbCredentialStore, type StoredCredential,
 } from '@/transport'
@@ -423,4 +428,186 @@ test('a start that rejects after the wipe is caught the same way, and a later re
   failing = false
   await restartAfterEnrollment(seams)
   assert.equal(accountState.sessionError, null)
+})
+
+// ── CANT-396: the devices view's calls, and what a row says ──────────────────
+
+interface Call { method: string; path: string; body: unknown }
+
+/** An account server: enrolls device 7, lists `devices`, and answers every other
+ *  route with `route(...)`, recording each call. */
+function devicesServer(devices: () => unknown[], route: (method: string, path: string) => Response | Promise<Response>) {
+  const calls: Call[] = []
+  const f = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const path = String(input).slice(BASE.length)
+    const method = init?.method ?? 'GET'
+    calls.push({ method, path, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) })
+    if (path === '/enroll') return accepts(7)()
+    if (path === '/devices' && method === 'GET') return new Response(JSON.stringify({ devices: devices() }), { status: 200 })
+    return route(method, path)
+  }) as typeof globalThis.fetch
+  return { fetch: f, calls }
+}
+
+const row = (n: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: uuid(n), name: `Device ${n}`, created_at: '2026-09-01T10:00:00.000Z', ...extra,
+})
+
+async function signedIn(s: { fetch: typeof globalThis.fetch }): Promise<void> {
+  configureAccount({ baseUrl: BASE, fetch: s.fetch, store: new MemoryCredentialStore() })
+  assert.equal(await login('a-token', 'This browser'), true)
+}
+
+test('the self-report is one PATCH of kind and client, from the session’s own credential', async () => {
+  const store = new MemoryCredentialStore()
+  const s = devicesServer(() => [], () => new Response(null, { status: 204 }))
+  configureAccount({ baseUrl: BASE, fetch: s.fetch, store })
+  await login('a-token', 'This browser')
+  s.calls.length = 0
+  accountState.actionError = 'untouched'
+  assert.equal(await reportDevice({ baseUrl: BASE, store, fetch: s.fetch }, uuid(7), { kind: 'web', client: 'FIREFOX · LINUX' }), true)
+  assert.deepEqual(s.calls.filter((c) => c.method === 'PATCH'), [
+    { method: 'PATCH', path: `/devices/${uuid(7)}`, body: { kind: 'web', client: 'FIREFOX · LINUX' } },
+  ])
+  assert.equal(accountState.actionError, 'untouched', 'a self-report writes nothing a person reads')
+  s.calls.length = 0
+  await reportDevice({ baseUrl: BASE, store, fetch: s.fetch }, uuid(7), { kind: 'web' })
+  assert.deepEqual(s.calls.at(-1)?.body, { kind: 'web' }, 'a browser it cannot name sends no client, rather than a guess')
+})
+
+test('a self-report the server refuses rejects for its caller to log, and shows nothing', async () => {
+  const store = new MemoryCredentialStore()
+  const s = devicesServer(() => [], () => new Response('not found', { status: 404 }))
+  configureAccount({ baseUrl: BASE, fetch: s.fetch, store })
+  await login('a-token', 'This browser')
+  await assert.rejects(reportDevice({ baseUrl: BASE, store, fetch: s.fetch }, uuid(7), { kind: 'web' }), /HTTP 404/)
+  assert.equal(accountState.actionError, null)
+})
+
+test('a rename sends the trimmed name and shows what a re-read says, not what was sent', async () => {
+  let name = 'Fold'
+  const s = devicesServer(() => [row(7), row(2, { name })], (m) => {
+    if (m === 'PATCH') { name = 'Whatever the server kept'; return new Response(null, { status: 204 }) }
+    return new Response('x', { status: 404 })
+  })
+  await signedIn(s)
+  s.calls.length = 0
+  assert.equal(await renameDevice(uuid(2), '  Fold 8  '), true)
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), [`PATCH /devices/${uuid(2)}`, 'GET /devices'], 'the change, then the re-read')
+  assert.deepEqual(s.calls[0]!.body, { name: 'Fold 8' })
+  assert.equal(accountState.devices.find((d) => d.id === uuid(2))?.name, 'Whatever the server kept')
+  assert.equal(accountState.actionError, null)
+})
+
+test('a revoke the server refuses says nothing was changed; one it never answered does not say that', async () => {
+  let answer: () => Response | Promise<Response> = () => new Response('boom', { status: 500 })
+  const s = devicesServer(() => [row(7), row(2)], () => answer())
+  await signedIn(s)
+  s.calls.length = 0
+  assert.equal(await revokeDevice(uuid(2)), false)
+  assert.equal(accountState.actionError, 'Could not revoke that device. Nothing was changed.')
+  assert.deepEqual(s.calls.map((c) => c.method), ['POST'], 'a refused change is not followed by a re-read that could contradict it')
+
+  answer = () => { throw new TypeError('fetch failed') }
+  assert.equal(await revokeDevice(uuid(2)), false)
+  assert.match(accountState.actionError ?? '', /did not answer, so the list below may be out of date/)
+  assert.doesNotMatch(accountState.actionError ?? '', /Nothing was changed/, 'it may have been; this client cannot know')
+
+  answer = () => new Response(null, { status: 204 })
+  assert.equal(await revokeDevice(uuid(2)), true)
+  assert.equal(accountState.actionError, null, 'the next change starts clean')
+})
+
+test('revoke-others is shown from the re-read, and a 200 that is not a count is refused', async () => {
+  let live = [row(7), row(2), row(3)]
+  let body: unknown = { revoked: 2 }
+  const s = devicesServer(() => live, (_m, p) => {
+    if (p === '/devices/revoke-others') { live = [row(7)]; return new Response(JSON.stringify(body), { status: 200 }) }
+    return new Response('x', { status: 404 })
+  })
+  await signedIn(s)
+  s.calls.length = 0
+  assert.equal(await revokeOtherDevices(), true)
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), ['POST /devices/revoke-others', 'GET /devices'])
+  assert.deepEqual(accountState.devices.map((d) => d.id), [uuid(7)])
+
+  body = { whatever: true }
+  assert.equal(await revokeOtherDevices(), false, 'a captive portal’s 200 is not Catenary’s answer')
+  assert.equal(accountState.actionError, 'Could not sign out the other devices. Nothing was changed.')
+})
+
+test('a 401 the refresh cannot repair is an answer: the change says nothing was changed, not that the server was silent', async () => {
+  const s = devicesServer(() => [row(7), row(2)], () => new Response(JSON.stringify({ code: 'unauthorized' }), { status: 401 }))
+  await signedIn(s)
+  assert.equal(await revokeDevice(uuid(2)), false)
+  assert.match(accountState.actionError ?? '', /sign-in was refused, so nothing was changed/)
+  assert.doesNotMatch(accountState.actionError ?? '', /did not answer/)
+})
+
+test('signing this browser out is not followed by a read it would be refused', async () => {
+  const s = devicesServer(() => [row(7), row(2)], () => new Response(null, { status: 204 }))
+  await signedIn(s)
+  s.calls.length = 0
+  assert.equal(await revokeDevice(uuid(7)), true)
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), [`POST /devices/${uuid(7)}/revoke`])
+  assert.equal(accountState.mode, 'login', 'the honest next screen')
+})
+
+test('a load the server answered with a status carries it; one it never answered does not', async () => {
+  let down: () => Response = () => new Response('bad gateway', { status: 503 })
+  const f = (async (input: RequestInfo | URL): Promise<Response> => {
+    const path = String(input).slice(BASE.length)
+    if (path === '/enroll') return accepts(7)()
+    return down()
+  }) as typeof globalThis.fetch
+  configureAccount({ baseUrl: BASE, fetch: f, store: new MemoryCredentialStore() })
+  await login('a-token', 'This browser')
+  assert.equal(accountState.error, LOAD_REFUSED_TEXT, 'an answer that was not the list does not say the server did not answer')
+  assert.equal(accountState.errorCode, 'ACCOUNT · 503')
+  assert.match(LOAD_FAILED_TEXT, /Nothing was changed/)
+  assert.match(LOAD_REFUSED_TEXT, /Nothing was changed/)
+  down = () => { throw new TypeError('fetch failed') }
+  await loadDevices()
+  assert.equal(accountState.error, LOAD_FAILED_TEXT)
+  assert.equal(accountState.errorCode, null)
+})
+
+const NOW = new Date('2026-12-06T12:00:00')
+const daysAgo = (n: number): string => new Date(NOW.getTime() - n * 86_400_000).toISOString()
+const dev = (extra: Partial<Device> = {}): Device => ({ id: uuid(1), name: 'D', createdAt: '2026-09-01T10:00:00.000Z', ...extra })
+
+test('a device that never reported is dashes, never a guess and never the word undefined', () => {
+  assert.equal(metaLine(dev(), { now: NOW, isThis: false }), '— · — · LAST SEEN —')
+  assert.equal(metaLine(dev({ kind: 'unknown' }), { now: NOW, isThis: false }), '— · — · LAST SEEN —', 'a kind from a newer server draws as a dash')
+  assert.equal(metaLine(dev({ client: '  ' }), { now: NOW, isThis: false }), '— · — · LAST SEEN —')
+  assert.equal(isUnused(dev(), NOW), false, 'never seen is not "unused for 30 days"')
+})
+
+test('the row line reads as the canvas draws it', () => {
+  assert.equal(metaLine(dev({ kind: 'web', client: 'FIREFOX · LINUX', lastSeenAt: NOW.toISOString() }), { now: NOW, isThis: true }), 'WEB · FIREFOX · LINUX · ACTIVE NOW')
+  assert.equal(metaLine(dev({ kind: 'android', client: 'CATENARY 0.9', lastSeenAt: '2026-12-06T09:02:00' }), { now: NOW, isThis: false }), 'ANDROID · CATENARY 0.9 · LAST SEEN 09:02')
+  assert.equal(metaLine(dev({ kind: 'web', client: 'EDGE · WINDOWS', lastSeenAt: daysAgo(3) }), { now: NOW, isThis: false }).split(' · ').at(-1)?.startsWith('LAST SEEN '), true)
+  assert.match(metaLine(dev({ kind: 'android', client: 'CATENARY 0.7', lastSeenAt: daysAgo(41) }), { now: NOW, isThis: false }), /LAST SEEN 41 DAYS$/)
+  assert.match(metaLine(dev({ revokedAt: '2026-09-15T09:00:00' }), { now: NOW, isThis: false }), /REVOKED 15 SEP · 09:00$/)
+})
+
+test('UNUSED 30+ DAYS is computed from last_seen_at and flips at the boundary', () => {
+  assert.equal(isUnused(dev({ lastSeenAt: daysAgo(29) }), NOW), false)
+  assert.equal(isUnused(dev({ lastSeenAt: daysAgo(30) }), NOW), true)
+  assert.equal(isUnused(dev({ lastSeenAt: daysAgo(41) }), NOW), true)
+})
+
+test('the browser names itself as BROWSER · SYSTEM, and only what the string says', () => {
+  const ua = {
+    firefoxLinux: 'Mozilla/5.0 (X11; Linux x86_64; rv:160.0) Gecko/20100101 Firefox/160.0',
+    edgeWindows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0',
+    chromeAndroid: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+    safariMac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+  }
+  assert.equal(describeBrowser(ua.firefoxLinux), 'FIREFOX · LINUX')
+  assert.equal(describeBrowser(ua.edgeWindows), 'EDGE · WINDOWS')
+  assert.equal(describeBrowser(ua.chromeAndroid), 'CHROME · ANDROID')
+  assert.equal(describeBrowser(ua.safariMac), 'SAFARI · MACOS')
+  assert.equal(describeBrowser('curl/8.0'), undefined)
+  assert.equal(describeBrowser('Firefox/160.0'), 'FIREFOX')
 })
