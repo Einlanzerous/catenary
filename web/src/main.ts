@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import App from './App.vue'
-import { credentialStore, onEnrolled } from './account'
+import { credentialStore, onEnrolled, reportDevice } from './account'
+import { describeBrowser } from './devices'
 import { restartAfterEnrollment } from './enrolled'
 import { endSession, liveTransport, openAccount, setTheme, startSession, state } from './store'
 import { IdbJournal, type Journal } from './transport'
@@ -34,8 +35,28 @@ const journal: Promise<Journal | undefined> = IdbJournal.open().catch((e: unknow
   return undefined
 })
 
-const start = async () =>
-  startSession({ baseUrl: location.origin, store: await credentialStore(), journal: await journal })
+const start = async () => {
+  const store = await credentialStore()
+  const started = await startSession({ baseUrl: location.origin, store, journal: await journal })
+  // THE DEVICE SAYS WHAT IT IS, once per start (CANT-396): at launch and again
+  // after an enrollment, so a browser or release change reaches the row. Fire
+  // and forget: nobody asked for it, so a failure is a console line and never
+  // a screen (the row stays a dash), and it never delays or fails the start.
+  if (started) {
+    void store
+      .read()
+      .then((held) =>
+        held
+          ? reportDevice({ baseUrl: location.origin, store }, held.deviceId, {
+              kind: 'web',
+              ...(describeBrowser(navigator.userAgent) ? { client: describeBrowser(navigator.userAgent) as string } : {}),
+            })
+          : false,
+      )
+      .catch((e: unknown) => console.warn('catenary: the device could not report itself', e))
+  }
+  return started
+}
 
 // A NEW ENROLLMENT STARTS FROM AN EMPTY JOURNAL. The pair just written is a
 // new device, possibly another person's, and a resume cursor is a position in

@@ -69,7 +69,9 @@ import {
   login,
   onEnrolled,
   requestReenrollBeforeMount,
+  renameDevice,
   revokeDevice,
+  revokeOtherDevices,
 } from '@/account'
 import { MemoryCredentialStore } from '@/transport/credential-store'
 import { connectionInfo, emptyStats, type TransportStatus } from '@/transport/status'
@@ -1480,11 +1482,23 @@ async function main() {
     // (`transport/test/credential-harness.ts`'s padToken) rather than a
     // literal 43-character string nobody could tell apart at a glance.
     const padToken = (name: string): string => name + '_'.repeat(43 - name.length)
-    const rawDevices = [
-      { id: DEVICE_LIVE, name: "Rosa Pixel 8", created_at: '2026-09-01T10:00:00.000Z' },
+    // CANT-396: the rows the canvas draws (ACC-01), plus one from an older
+    // build that has never reported (no kind, client or last_seen_at), which
+    // must render as dashes and not as an error.
+    const DEVICE_FOLD = '00000000-0000-4000-8000-0000000000f1'
+    const DEVICE_STALE = '00000000-0000-4000-8000-0000000000f2'
+    const DEVICE_BARE = '00000000-0000-4000-8000-0000000000f3'
+    const ago = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString()
+    const rawDevices: Array<Record<string, unknown>> = [
+      { id: DEVICE_LIVE, name: "Rosa Pixel 8", created_at: '2026-09-01T10:00:00.000Z', kind: 'web', client: 'FIREFOX · LINUX', last_seen_at: new Date().toISOString() },
+      { id: DEVICE_FOLD, name: 'Fold', created_at: '2026-09-02T10:00:00.000Z', kind: 'android', client: 'CATENARY 0.9', last_seen_at: ago(2) },
+      { id: DEVICE_STALE, name: 'Old Pixel', created_at: '2026-09-03T10:00:00.000Z', kind: 'android', client: 'CATENARY 0.7', last_seen_at: ago(41) },
+      { id: DEVICE_BARE, name: 'Bare Device', created_at: '2026-09-04T10:00:00.000Z' },
       { id: DEVICE_GONE, name: 'Old iPad', created_at: '2026-08-01T10:00:00.000Z', revoked_at: '2026-09-15T09:00:00.000Z' },
     ]
     let revoked: string | null = null
+    const patched: Array<{ id: string; body: Record<string, unknown> }> = []
+    let revokedOthers = 0
     const scripted = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input)
       if (url.endsWith('/enroll')) {
@@ -1502,12 +1516,27 @@ async function main() {
           { status: 200, headers: { Date: new Date(now).toUTCString() } },
         )
       }
+      if (url.endsWith('/devices/revoke-others')) {
+        for (const d of rawDevices) {
+          if (d.id !== DEVICE_LIVE && d.revoked_at === undefined) { d.revoked_at = new Date().toISOString(); revokedOthers++ }
+        }
+        return new Response(JSON.stringify({ revoked: revokedOthers }), { status: 200 })
+      }
+      if (init?.method === 'PATCH' && /\/devices\/[^/]+$/.test(url)) {
+        const id = url.match(/\/devices\/([^/]+)$/)![1]
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        patched.push({ id, body })
+        const row = rawDevices.find((d) => d.id === id)
+        if (row) Object.assign(row, body)
+        return new Response(null, { status: 204 })
+      }
       if (/\/devices\/[^/]+\/revoke$/.test(url)) {
         revoked = url.match(/\/devices\/([^/]+)\/revoke$/)![1]
         return new Response(null, { status: 204 })
       }
       if (url.endsWith('/devices')) {
         const devices = rawDevices.map((d) => (d.id === revoked ? { ...d, revoked_at: new Date().toISOString() } : d))
+        for (const d of devices) { const row = rawDevices.find((r) => r.id === d.id); if (row && d.revoked_at) row.revoked_at = d.revoked_at }
         return new Response(JSON.stringify({ devices }), { status: 200 })
       }
       return new Response('not found', { status: 404 })
@@ -1553,12 +1582,21 @@ async function main() {
 
     openAccount()
     const sessionsPage = await render()
-    check('sessions heading', sessionsPage.includes('SESSIONS'))
+    check('the signed-in view carries the canvas landmarks (ACC-01)', sessionsPage.includes('SIGNED-IN DEVICES') && sessionsPage.includes('ESC · CLOSE'))
+    check('the count is of live devices, not the revoked history', />4<\/span>/.test(sessionsPage))
+    check('the kind, client and last seen read in mono: WEB · FIREFOX · LINUX · ACTIVE NOW', sessionsPage.includes('WEB · FIREFOX · LINUX · ACTIVE NOW'))
+    check('another device says when it was last seen', sessionsPage.includes('ANDROID · CATENARY 0.9 · LAST SEEN'))
+    check('a stale device is flagged from last_seen_at, in text', sessionsPage.includes('LAST SEEN 41 DAYS') && sessionsPage.includes('UNUSED 30+ DAYS'))
+    check('and a fresh one is not', sessionsPage.split('UNUSED 30+ DAYS').length === 2)
+    check('a device that never reported is dashes, not an error', sessionsPage.includes('— · — · LAST SEEN —') && !sessionsPage.includes('undefined') && !sessionsPage.includes('null'))
+    check('the one bulk action says how many it hits', sessionsPage.includes('SIGN OUT EVERYWHERE ELSE') && sessionsPage.includes('Revokes the 3 other devices. This one stays signed in.'))
+    check('Add a device is text, with no control', sessionsPage.includes('Add a device') && sessionsPage.includes('purser invite'))
+    check('the current device can be signed out, and the others revoked', sessionsPage.includes('>SIGN OUT<') && sessionsPage.includes('>REVOKE<') && sessionsPage.includes('>RENAME<'))
     check('a live device is listed by name', sessionsPage.includes("Rosa Pixel 8"))
     check('and offers REVOKE', sessionsPage.includes('REVOKE'))
     // pr-review nit on #109: the row you are reading this on is marked, so
     // revoking it is a choice rather than a surprise.
-    const rosaRow = sessionsPage.slice(sessionsPage.indexOf('Rosa Pixel 8'), sessionsPage.indexOf('Old iPad'))
+    const rosaRow = sessionsPage.slice(sessionsPage.indexOf('Rosa Pixel 8'), sessionsPage.indexOf('Fold'))
     check("the caller's own device is marked THIS DEVICE", rosaRow.includes('THIS DEVICE'))
     const oldIpadRow = sessionsPage.slice(sessionsPage.indexOf('Old iPad'))
     check('and no other row is', !oldIpadRow.includes('THIS DEVICE'))
@@ -1568,9 +1606,28 @@ async function main() {
     // 12d. Revoking takes effect on the next read (CANT-117's route is
     // idempotent 204 either way, so this re-reads the list rather than
     // trusting an id it was handed).
+    await revokeDevice(DEVICE_STALE)
+    check('revoking reaches the server', revoked === DEVICE_STALE)
+    check('and the list re-read afterward shows it revoked', accountState.devices.find((d) => d.id === DEVICE_STALE)?.revokedAt !== undefined)
+    check('a revoke that worked says nothing is wrong', accountState.actionError === null)
+
+    // 12d2. CANT-396 — rename, and the bulk sign-out, each shown from a re-read.
+    check('a rename is accepted', (await renameDevice(DEVICE_FOLD, '  Fold 8  ')) === true)
+    check('and sent trimmed, as the one field it changed', JSON.stringify(patched.at(-1)) === JSON.stringify({ id: DEVICE_FOLD, body: { name: 'Fold 8' } }))
+    check('and the list shows the name the server now holds', accountState.devices.find((d) => d.id === DEVICE_FOLD)?.name === 'Fold 8')
+    check('sign out everywhere else is accepted', (await revokeOtherDevices()) === true)
+    check('and the re-read shows only this device live', accountState.devices.filter((d) => d.revokedAt === undefined).map((d) => d.id).join() === DEVICE_LIVE)
+    openAccount()
+    const aloneOnce = await render()
+    check('and with no other device the bulk control is gone, and the empty state is one sentence (ACC-04)',
+      !aloneOnce.includes('SIGN OUT EVERYWHERE ELSE') && aloneOnce.includes('No other devices. Anything you sign in on shows up here.'))
+    closeAccount()
+    // Signing THIS browser out ends this session: the login form is next, and
+    // there is no re-read to contradict it.
     await revokeDevice(DEVICE_LIVE)
-    check('revoking reaches the server', revoked === DEVICE_LIVE)
-    check('and the list re-read afterward shows it revoked', accountState.devices.find((d) => d.id === DEVICE_LIVE)?.revokedAt !== undefined)
+    check('signing this browser out reaches the server', revoked === DEVICE_LIVE)
+    const modeAfterOwnSignOut: string = accountState.mode
+    check('and lands on the login form', modeAfterOwnSignOut === 'login')
 
     // 12e. A device that already holds a credential skips the form entirely —
     // checkExistingCredential() is AccountView's onMounted check.

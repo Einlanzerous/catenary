@@ -42,7 +42,7 @@ import {
   type Lock,
   type Terminal,
 } from '@/transport'
-import { decodeDeviceListResponse, type Device } from '@/wire/generated'
+import { decodeDeviceListResponse, decodeDeviceRevokeOthersResponse, encodeDevicePatchRequest, type Device, type DevicePatchRequest } from '@/wire/generated'
 
 export type AccountMode = 'login' | 'sessions'
 
@@ -60,6 +60,14 @@ interface AccountState {
   /** The caller's own devices, oldest first, revoked ones included — exactly
    *  as `GET /devices` serves them (CANT-117). */
   devices: Device[]
+  /** What a person-initiated change (rename, revoke, sign out everywhere else)
+   *  said when it failed, shown over the list. Its own field: `error` is the
+   *  LOAD's, rewritten by every read, and a failed change must not be swallowed
+   *  by a re-read. Cleared when the next change starts. */
+  actionError: string | null
+  /** `ACCOUNT · 503` for a load the server answered with a status, null for one
+   *  that never got an answer. Display-only (ACC-05). */
+  errorCode: string | null
   /** This browser's own device id — `EnrollResponse.device_id` /
    *  `StoredCredential.deviceId` — set whenever a credential is minted or
    *  read. Lets the session list mark which row is THIS device: CANT-117
@@ -79,6 +87,8 @@ export const accountState: AccountState = reactive({
   error: null,
   sessionError: null,
   devices: [],
+  actionError: null,
+  errorCode: null,
   deviceId: null,
   terminal: NOT_TERMINAL,
 })
@@ -118,6 +128,8 @@ export function configureAccount(next: AccountSeams = {}): void {
   accountState.busy = false
   accountState.error = null
   accountState.devices = []
+  accountState.actionError = null
+  accountState.errorCode = null
   accountState.deviceId = null
   accountState.terminal = NOT_TERMINAL
 }
@@ -358,6 +370,15 @@ export async function login(enrollmentToken: string, deviceName: string): Promis
   }
 }
 
+/** A `GET /devices` that got a status which is not 200 — the status is what
+ *  ACC-05 prints, so it travels with the error. */
+class DevicesHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`devices: HTTP ${status}`)
+    this.name = 'DevicesHttpError'
+  }
+}
+
 /** One `GET /devices`; null for Catenary's own 401 — mirrors
  *  `transport.ts`'s `syncOnce`, the one place this protocol already reads a
  *  refusal from the body rather than the status alone. */
@@ -370,7 +391,7 @@ async function devicesOnce(c: CredentialSeam, presented: Credential): Promise<De
     c.answered()
     return null
   }
-  if (res.status !== 200) throw new Error(`devices: HTTP ${res.status}`)
+  if (res.status !== 200) throw new DevicesHttpError(res.status)
   c.answered()
   return decodeDeviceListResponse(JSON.parse(body)).devices
 }
@@ -434,10 +455,15 @@ export async function authedRequest(path: string, init: { method?: string; json?
   return out
 }
 
+/** What the list says when it could not be read (ACC-05). A read changes
+ *  nothing, so "nothing was changed" is true of every cause. */
+export const LOAD_FAILED_TEXT = 'The server did not answer. Nothing was changed.'
+
 /** `GET /devices` — the caller's own devices, as the generated wire type. */
 export async function loadDevices(): Promise<void> {
   accountState.busy = true
   accountState.error = null
+  accountState.errorCode = null
   try {
     const c = await credential()
     await c.refreshIfDue()
@@ -448,58 +474,148 @@ export async function loadDevices(): Promise<void> {
       if (devices === null) throw new Error('devices: 401 unauthorized')
     }
     accountState.devices = devices
-  } catch {
-    accountState.error = 'Could not load your devices — check your connection and try again.'
+  } catch (e) {
+    accountState.error = LOAD_FAILED_TEXT
+    accountState.errorCode = e instanceof DevicesHttpError ? `ACCOUNT · ${e.status}` : null
   } finally {
     accountState.busy = false
   }
-}
-
-/** One `POST /devices/{id}/revoke`; mirrors `devicesOnce` above. */
-async function revokeOnce(c: CredentialSeam, presented: Credential, id: string): Promise<'ok' | 'unauthorized'> {
-  const res = await httpFetch(`${seams.baseUrl}/devices/${id}/revoke`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${presented.accessToken}` },
-  })
-  if (res.status === 204) {
-    c.answered()
-    return 'ok'
-  }
-  const body = await res.text()
-  if (isCatenaryUnauthorized(res.status, body)) {
-    c.answered()
-    return 'unauthorized'
-  }
-  throw new Error(`revoke: HTTP ${res.status}`)
 }
 
 /**
- * `POST /devices/{id}/revoke`. One 204 for not-yours, unknown and
- * already-revoked alike (CANT-117), so this always re-reads the list rather
- * than editing it locally — there is nothing here to distinguish "revoked"
- * from "was already revoked" from "not actually yours", by design.
+ * ONE CHANGE TO THE ACCOUNT, AND THE RE-READ THAT SHOWS IT (CANT-396). Every
+ * mutation below goes through here, so each says its result the same way:
  *
- * Revoking the device you are calling from is allowed and not special-cased
- * (CANT-117): the next authenticated call from THIS tab starts failing, and
- * the credential terminal above is what explains it when it does.
+ *   * success is never rendered from the mutation's own answer: `GET /devices`
+ *     is read again and that is what the list shows. One 204 stands for
+ *     revoked, already-revoked and not-yours alike (CANT-117), and the
+ *     revoke-others count is informational by the schema's own words;
+ *   * a refusal (any status the caller does not accept) says nothing was
+ *     changed, because the server answered and did not do it;
+ *   * a request that never got an answer says only that, and that the list
+ *     below may be out of date: the server may have acted before the
+ *     connection went (invariant 3: nothing claims what this client cannot
+ *     know).
  */
-export async function revokeDevice(id: string): Promise<void> {
+async function change(
+  what: string,
+  path: string,
+  init: { method: string; json?: unknown },
+  accepted: (res: AuthedResponse) => boolean,
+): Promise<boolean> {
   accountState.busy = true
-  accountState.error = null
+  accountState.actionError = null
   try {
-    const c = await credential()
-    const presented = await c.current()
-    let outcome = await revokeOnce(c, presented, id)
-    if (outcome === 'unauthorized') {
-      outcome = (await c.onSyncUnauthorized(presented)) ? await revokeOnce(c, await c.current(), id) : 'unauthorized'
-      if (outcome === 'unauthorized') throw new Error('revoke: 401 unauthorized')
+    let res: AuthedResponse
+    try {
+      res = await authedRequest(path, { ...init, timeoutMs: 15_000 })
+    } catch {
+      accountState.actionError = `Could not ${what}. The server did not answer, so the list below may be out of date.`
+      return false
     }
-    await loadDevices()
-  } catch {
-    accountState.error = 'Could not revoke that device — check your connection and try again.'
+    if (!accepted(res)) {
+      accountState.actionError = `Could not ${what}. Nothing was changed.`
+      return false
+    }
+    res.answered()
   } finally {
     accountState.busy = false
   }
+  await loadDevices()
+  return true
+}
+
+/**
+ * `POST /devices/{id}/revoke`, then a re-read. Revoking the device you are
+ * calling from is allowed and not special-cased by the server (CANT-117), and
+ * it is the one revoke with no re-read: this tab is now signed out, so the read
+ * would be refused and would say the opposite of what just happened. The login
+ * form is the honest next screen (the same one RE-ENROLL opens, CANT-31 §6).
+ */
+export async function revokeDevice(id: string): Promise<boolean> {
+  if (id !== accountState.deviceId) {
+    return change('revoke that device', `/devices/${id}/revoke`, { method: 'POST' }, (r) => r.status === 204)
+  }
+  accountState.actionError = null
+  let res: AuthedResponse
+  try {
+    res = await authedRequest(`/devices/${id}/revoke`, { method: 'POST', timeoutMs: 15_000 })
+  } catch {
+    accountState.actionError = 'Could not sign this browser out. The server did not answer, so it may still be signed in.'
+    return false
+  }
+  if (res.status !== 204) {
+    accountState.actionError = 'Could not sign this browser out. Nothing was changed.'
+    return false
+  }
+  res.answered()
+  beginReenroll()
+  return true
+}
+
+/** `PATCH /devices/{id}` with a new name, then a re-read. */
+export async function renameDevice(id: string, name: string): Promise<boolean> {
+  const patch: DevicePatchRequest = { name: name.trim() }
+  return change('rename that device', `/devices/${id}`, { method: 'PATCH', json: encodeDevicePatchRequest(patch) }, (r) => r.status === 204)
+}
+
+/** `POST /devices/revoke-others`: every live device but this one, as ONE call
+ *  the server does atomically. The count it answers is not what the list shows;
+ *  the re-read is. A 200 whose body is not a count is not Catenary's answer, so
+ *  it is refused rather than trusted. */
+export async function revokeOtherDevices(): Promise<boolean> {
+  return change('sign out the other devices', '/devices/revoke-others', { method: 'POST' }, (r) => {
+    if (r.status !== 200) return false
+    try {
+      decodeDeviceRevokeOthersResponse(JSON.parse(r.body))
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+
+/**
+ * THE DEVICE'S SELF-REPORT, once per launch (CANT-393 / plan ruling 2): `PATCH
+ * /devices/{id}` with `kind` and `client`, so a version upgrade changes the
+ * row. Like `requestSelfConversation` it takes the session's own seams and
+ * touches no `accountState`: nobody asked for it, so a failure has nowhere to
+ * be shown, and it rejects for its caller to log. A server that predates the
+ * route answers a status and nothing else changes; the row stays a dash.
+ */
+export async function reportDevice(s: SelfRequestSeams, deviceId: string, report: { kind: 'web'; client?: string }): Promise<boolean> {
+  const c = createRefreshingCredential({
+    baseUrl: s.baseUrl,
+    store: s.store,
+    ...(s.fetch ? { fetch: s.fetch } : {}),
+    ...(s.lock ? { lock: s.lock } : {}),
+  })
+  const patch: DevicePatchRequest = { kind: report.kind, ...(report.client ? { client: report.client } : {}) }
+  const once = async (presented: Credential): Promise<'ok' | 'unauthorized'> => {
+    const res = await (s.fetch ?? globalThis.fetch)(`${s.baseUrl}/devices/${deviceId}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${presented.accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(encodeDevicePatchRequest(patch)),
+    })
+    const body = await res.text()
+    if (res.status === 204) {
+      c.answered()
+      return 'ok'
+    }
+    if (isCatenaryUnauthorized(res.status, body)) {
+      c.answered()
+      return 'unauthorized'
+    }
+    throw new Error(`device report: HTTP ${res.status}`)
+  }
+  await c.refreshIfDue()
+  const presented = await c.current()
+  let outcome = await once(presented)
+  if (outcome === 'unauthorized') {
+    outcome = (await c.onSyncUnauthorized(presented)) ? await once(await c.current()) : 'unauthorized'
+    if (outcome === 'unauthorized') throw new Error('device report: 401 unauthorized')
+  }
+  return true
 }
 
 /** What `requestSelfConversation` needs: the session's own seams, so the call
