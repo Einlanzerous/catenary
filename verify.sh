@@ -428,8 +428,8 @@ else
     skipped=$(grep -cE -- '--- SKIP: ' "$log")
     [ $rc -eq 0 ] && [ "$passed" -eq "$want" ] && [ "$skipped" -eq 0 ]
   }
-  dart_lane "$LOGDIR/v-dart-driver.log" 2 "$ROOT/server" ./cmd/soakrig/ '^(TestTheDartDriverAnswersEveryCommand|TestADartComposedTextSurvivesTheDriversDeath)$'
-  result $? "the Dart driver answers all eleven commands through the TypeScript driver's own adapter; a text composed with no session is persisted beside the journal, survives the driver's death, and is sent once under the same clientId"
+  dart_lane "$LOGDIR/v-dart-driver.log" 3 "$ROOT/server" ./cmd/soakrig/ '^(TestTheDartDriverAnswersEveryCommand|TestADartComposedTextSurvivesTheDriversDeath|TestTheDartDriverRunsTheDeviceCalls)$'
+  result $? "the Dart driver answers all eleven commands through the TypeScript driver's own adapter; a text composed with no session is persisted beside the journal, survives the driver's death, and is sent once under the same clientId; the device calls (list, report, rename, revoke, revoke-others) round-trip against the real server and a failed call changes nothing in the held list (CANT-397)"
   dart_lane "$LOGDIR/v-dart-soak.log" 3 "$ROOT/server" ./cmd/soakrig/ '^(TestDartSoakBaselinePasses|TestMixedDartSoakBaselinePasses|TestBrokenDartRunCountsAsServerFailure)$'
   result $? "the soak: dart and mixed-dart pass clean, and dedupeByLogSeq is caught ($(grep -oE 'verdict=[a-z_]+ cohort=[a-z-]+' "$LOGDIR/v-dart-soak.log" | tr '\n' ' ' | sed 's/ $//'))"
   dart_lane "$LOGDIR/v-dart-lanes.log" 8 "$ROOT" ./cmd/catenary/ '^(TestTheDartClientResumesThroughTheKillTest|TestTheDartClientSurvivesItsOwnDeathOverADurableJournal|TestTheKillTestCatchesABrokenDartClient|TestTheDartClientDiscardsALogTruncatedBelowItsCursor|TestTheDartClientSeversAHalfDeadSocketOnTheHeartbeat|TestTheDartClientUploadsAnImageAndASecondAccountReceivesIt|TestWithoutThePassThroughTheDartClientCannotSendAnImage|TestTheDartClientsVoiceUploadMintsAHandleAndStoresTheBytesAsRecorded)$'
