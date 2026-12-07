@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.28.0](https://github.com/Einlanzerous/catenary/compare/v0.27.0...v0.28.0) (2026-12-07)
+
+
+### Features
+
+* CANT-396 — web account and devices view to ACC-01..05 ([#303](https://github.com/Einlanzerous/catenary/issues/303)) ([afbd5ac](https://github.com/Einlanzerous/catenary/commit/afbd5ac4c5aa74cf55dca6d72fac35b2741d1865))
+* CANT-397 — Dart client device calls: list, rename, report, revoke, revoke-others ([#302](https://github.com/Einlanzerous/catenary/issues/302)) ([f8e7964](https://github.com/Einlanzerous/catenary/commit/f8e79643e409cb8d41963a211d0e577c494174a3))
+
 ## [0.27.0](https://github.com/Einlanzerous/catenary/compare/v0.26.0...v0.27.0) (2026-12-05)
 
 
