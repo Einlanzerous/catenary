@@ -11,6 +11,7 @@ import {
   revokeOtherDevices,
 } from '@/account'
 import { isUnused, metaLine } from '@/devices'
+import { isPlainEnter } from '@/lib/ime'
 import { closeAccount, state, user } from '@/store'
 import type { Device } from '@/wire/generated'
 
@@ -81,6 +82,14 @@ async function saveRename() {
   renamingId.value = null
   if (name === current) return
   await renameDevice(id, name)
+}
+
+/** Enter saves, but not the Enter that commits an IME composition: that one
+ *  would save half-composed text (every Enter-submit goes through `isPlainEnter`). */
+function onRenameEnter(e: KeyboardEvent) {
+  if (!isPlainEnter(e)) return
+  e.preventDefault()
+  void saveRename()
 }
 
 function askRevoke(d: Device) {
@@ -232,7 +241,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     spellcheck="false"
                     aria-label="Device name"
                     maxlength="128"
-                    @keydown.enter.prevent="saveRename"
+                    @keydown.enter="onRenameEnter"
                     @keydown.esc.stop.prevent="cancelRename"
                   />
                   <span v-else class="name">{{ d.name }}</span>

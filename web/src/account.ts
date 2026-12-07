@@ -456,8 +456,10 @@ export async function authedRequest(path: string, init: { method?: string; json?
 }
 
 /** What the list says when it could not be read (ACC-05). A read changes
- *  nothing, so "nothing was changed" is true of every cause. */
+ *  nothing, so "nothing was changed" is true of every cause. Two causes, two
+ *  sentences: no answer at all, and an answer that was not the list. */
 export const LOAD_FAILED_TEXT = 'The server did not answer. Nothing was changed.'
+export const LOAD_REFUSED_TEXT = 'The server answered with an error. Nothing was changed.'
 
 /** `GET /devices` — the caller's own devices, as the generated wire type. */
 export async function loadDevices(): Promise<void> {
@@ -475,7 +477,7 @@ export async function loadDevices(): Promise<void> {
     }
     accountState.devices = devices
   } catch (e) {
-    accountState.error = LOAD_FAILED_TEXT
+    accountState.error = e instanceof DevicesHttpError ? LOAD_REFUSED_TEXT : LOAD_FAILED_TEXT
     accountState.errorCode = e instanceof DevicesHttpError ? `ACCOUNT · ${e.status}` : null
   } finally {
     accountState.busy = false
@@ -497,6 +499,17 @@ export async function loadDevices(): Promise<void> {
  *     connection went (invariant 3: nothing claims what this client cannot
  *     know).
  */
+/**
+ * What a change says when it threw instead of getting a status. A 401 the
+ * refresh could not repair IS an answer, and the server did not act on it, so
+ * that one says nothing was changed; anything else (no connection, a timeout)
+ * is silence, and says only what is not known.
+ */
+function unansweredText(head: string, e: unknown, unknown_: string): string {
+  if (e instanceof AuthedUnauthorized) return `${head}. This device's sign-in was refused, so nothing was changed.`
+  return `${head}. The server did not answer, so ${unknown_}.`
+}
+
 async function change(
   what: string,
   path: string,
@@ -509,8 +522,8 @@ async function change(
     let res: AuthedResponse
     try {
       res = await authedRequest(path, { ...init, timeoutMs: 15_000 })
-    } catch {
-      accountState.actionError = `Could not ${what}. The server did not answer, so the list below may be out of date.`
+    } catch (e) {
+      accountState.actionError = unansweredText(`Could not ${what}`, e, 'the list below may be out of date')
       return false
     }
     if (!accepted(res)) {
@@ -540,8 +553,8 @@ export async function revokeDevice(id: string): Promise<boolean> {
   let res: AuthedResponse
   try {
     res = await authedRequest(`/devices/${id}/revoke`, { method: 'POST', timeoutMs: 15_000 })
-  } catch {
-    accountState.actionError = 'Could not sign this browser out. The server did not answer, so it may still be signed in.'
+  } catch (e) {
+    accountState.actionError = unansweredText('Could not sign this browser out', e, 'it may still be signed in')
     return false
   }
   if (res.status !== 204) {

@@ -23,7 +23,7 @@ import { resolve } from 'node:path'
 import { IDBFactory } from 'fake-indexeddb'
 import { restartAfterEnrollment, SESSION_NOT_STARTED_TEXT } from '@/enrolled'
 import {
-  accountState, configureAccount, CREDENTIAL_NOT_STORED_TEXT, credentialStore, LOAD_FAILED_TEXT, loadDevices, login, onEnrolled,
+  accountState, configureAccount, CREDENTIAL_NOT_STORED_TEXT, credentialStore, LOAD_FAILED_TEXT, LOAD_REFUSED_TEXT, loadDevices, login, onEnrolled,
   renameDevice, reportDevice, revokeDevice, revokeOtherDevices,
 } from '@/account'
 import { describeBrowser, isUnused, metaLine } from '@/devices'
@@ -536,6 +536,14 @@ test('revoke-others is shown from the re-read, and a 200 that is not a count is 
   assert.equal(accountState.actionError, 'Could not sign out the other devices. Nothing was changed.')
 })
 
+test('a 401 the refresh cannot repair is an answer: the change says nothing was changed, not that the server was silent', async () => {
+  const s = devicesServer(() => [row(7), row(2)], () => new Response(JSON.stringify({ code: 'unauthorized' }), { status: 401 }))
+  await signedIn(s)
+  assert.equal(await revokeDevice(uuid(2)), false)
+  assert.match(accountState.actionError ?? '', /sign-in was refused, so nothing was changed/)
+  assert.doesNotMatch(accountState.actionError ?? '', /did not answer/)
+})
+
 test('signing this browser out is not followed by a read it would be refused', async () => {
   const s = devicesServer(() => [row(7), row(2)], () => new Response(null, { status: 204 }))
   await signedIn(s)
@@ -554,9 +562,10 @@ test('a load the server answered with a status carries it; one it never answered
   }) as typeof globalThis.fetch
   configureAccount({ baseUrl: BASE, fetch: f, store: new MemoryCredentialStore() })
   await login('a-token', 'This browser')
-  assert.equal(accountState.error, LOAD_FAILED_TEXT)
+  assert.equal(accountState.error, LOAD_REFUSED_TEXT, 'an answer that was not the list does not say the server did not answer')
   assert.equal(accountState.errorCode, 'ACCOUNT · 503')
   assert.match(LOAD_FAILED_TEXT, /Nothing was changed/)
+  assert.match(LOAD_REFUSED_TEXT, /Nothing was changed/)
   down = () => { throw new TypeError('fetch failed') }
   await loadDevices()
   assert.equal(accountState.error, LOAD_FAILED_TEXT)
