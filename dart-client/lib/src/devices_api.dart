@@ -12,9 +12,12 @@
 /// revoke-all shows its result from a re-read of GET /devices, never from the
 /// mutation response alone"). [DeviceBook] never edits its held list from a
 /// 204 or from `revoked: 3`: after a mutation the server accepted it reads
-/// `GET /devices` again and holds THAT. A call that failed, was refused or
-/// got no answer leaves the held list exactly as it was, and says so by its
-/// result type, so a screen can say "nothing was changed".
+/// `GET /devices` again and holds THAT. A call that was refused or got no
+/// answer leaves the held list exactly as it was. Only a REFUSAL
+/// ([DeviceRefused]) means the server did not act, so only a refusal licenses
+/// "nothing was changed"; after [DeviceUnreachable] the outcome is unknown (the
+/// server may have committed and the answer been lost), and a `refresh()` is
+/// how a screen learns it.
 ///
 /// The server answers 204 to a PATCH or a revoke of a device that is not the
 /// caller's, does not exist or is already revoked, on purpose (it does not
@@ -200,8 +203,12 @@ final class DeviceActionShown extends DeviceAction {
   final int? revoked;
 }
 
-/// The call itself did not succeed (refused, or no usable answer): NOTHING WAS
-/// CHANGED as far as this client knows, and the held list is as it was.
+/// The call did not succeed (refused, or no usable answer), and the held list
+/// is as it was. What that says about the server depends on [cause]: a
+/// [DeviceRefused] means the server answered and did not act, so nothing was
+/// changed; a [DeviceUnreachable] means the outcome is UNKNOWN, since a
+/// timeout or a lost answer can follow a commit, and a screen must not claim
+/// nothing changed: it calls [DeviceBook.refresh] to find out.
 final class DeviceActionFailed extends DeviceAction {
   const DeviceActionFailed(this.cause);
 
@@ -224,6 +231,10 @@ final class DeviceBook {
   final DevicesApi _api;
   List<Device> _devices = const [];
   var _loaded = false;
+  // Reads are numbered as they start; a read that finishes after a later one
+  // has started is older than what that one will hold, and is dropped, so
+  // overlapping actions cannot leave a pre-mutation list held.
+  var _started = 0;
 
   /// The list as last read, oldest first; empty until the first read.
   List<Device> get devices => _devices;
@@ -233,11 +244,15 @@ final class DeviceBook {
 
   /// Re-reads `GET /devices`. On any failure the held list is untouched.
   Future<DeviceAction> refresh() async {
+    final n = ++_started;
     final r = await _api.list();
     if (r is DeviceDone<List<Device>>) {
-      _devices = List.unmodifiable(r.value);
-      _loaded = true;
-      return DeviceActionShown(_devices);
+      final read = List<Device>.unmodifiable(r.value);
+      if (n == _started) {
+        _devices = read;
+        _loaded = true;
+      }
+      return DeviceActionShown(read);
     }
     return DeviceActionFailed(r);
   }

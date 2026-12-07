@@ -4,6 +4,7 @@
 /// are `TestTheDartDriverRunsTheDeviceCalls` in server/cmd/soakrig.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:catenary_client/catenary_client.dart';
@@ -159,5 +160,33 @@ void main() {
     final held = book.devices;
     expect(await book.revoke(_d2), isA<DeviceActionUnread>());
     expect(book.devices, same(held));
+  });
+
+  test('overlapping reads: the one that started last is held, whichever finishes last', () async {
+    final gates = <Completer<HttpAnswer>>[];
+    final api = DevicesApi(baseUrl: 'https://catenary.test', credential: HeldCredential(_cred), fetch: (x) {
+      final c = Completer<HttpAnswer>();
+      gates.add(c);
+      return c.future;
+    });
+    final book = DeviceBook(api);
+    final older = book.refresh();
+    final newer = book.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(gates, hasLength(2));
+    gates[1].complete(_list([_device(_d1), _device(_d2, revoked: true)]));
+    await newer;
+    gates[0].complete(_list([_device(_d1), _device(_d2)]));
+    await older;
+    expect(book.devices.map((d) => d.revokedAt != null), [false, true]);
+  });
+
+  test('an unreachable answer is not a refusal: the outcome is unknown and the list is as it was', () async {
+    final server = _Server((x, n) => n == 1 ? _list([_device(_d1), _device(_d2)]) : const HttpAnswer(502, 'bad gateway'));
+    final book = DeviceBook(server.api());
+    await book.refresh();
+    final a = await book.revoke(_d2) as DeviceActionFailed;
+    expect(a.cause, isA<DeviceUnreachable<Object?>>());
+    expect(a.cause, isNot(isA<DeviceRefused<Object?>>()));
   });
 }
