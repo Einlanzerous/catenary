@@ -227,8 +227,9 @@ type Deps struct {
 	Attach func(s *Session) (detach func())
 
 	// Handle receives the client frames the door does not answer itself —
-	// `read` and `typing`, both of which cross sockets. Optional, and the
-	// hub's; without it those frames are dropped at debug.
+	// `read` and `typing`, which cross sockets, and `pong`, which answers the
+	// hub's sibling probe (CANT-374). Optional, and the hub's; without it
+	// those frames are dropped.
 	Handle func(ctx context.Context, s *Session, f wire.ClientFrame)
 
 	// MaxFrameBytes bounds one inbound socket frame. Zero means the default.

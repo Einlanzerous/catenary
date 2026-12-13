@@ -9,14 +9,17 @@ package api
 // cmd/catenary/socket_test.go makes that claim through setup() and Postgres.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -805,6 +808,11 @@ func TestReadAndTypingGoToTheHub(t *testing.T) {
 	if _, ok := (<-s.handled).(wire.ClientTyping); !ok {
 		t.Error("typing did not reach Handle")
 	}
+	// The answer to the hub's sibling probe is the hub's too (CANT-375).
+	sendText(t, conn, wire.Pong{ID: "probe-1"})
+	if p, ok := (<-s.handled).(wire.Pong); !ok || p.ID != "probe-1" {
+		t.Error("pong did not reach Handle")
+	}
 }
 
 func TestDetachRunsWhenTheSessionEnds(t *testing.T) {
@@ -922,6 +930,106 @@ func TestASilentSessionIsSeveredAtTheHeartbeatWindowAndDetaches(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a heartbeat-severed session did not detach from the hub")
+	}
+}
+
+// A pong does not keep a session alive (CANT-375). The server's sibling probe
+// makes inbound pongs routine, and if one reset the watchdog, a dead client
+// whose probes something in between answered would never be severed.
+func TestPongsDoNotKeepASessionAlive(t *testing.T) {
+	s := newStubs(t)
+	d := s.deps()
+	d.HeartbeatIntervalSec = testHeartbeatInterval
+	d.MissedPongLimit = testHeartbeatLimit
+	d.Handle = func(context.Context, *Session, wire.ClientFrame) {}
+	conn, _ := open(t, serve(t, d), s)
+	defer conn.CloseNow()
+
+	window := testHeartbeatWindow()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			// Errors are the close this test is waiting for.
+			_ = conn.Write(context.Background(), websocket.MessageText, []byte(`{"type":"pong","id":"p"}`))
+			select {
+			case <-stop:
+				return
+			case <-time.After(window / 10):
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+
+	expectCloseWithin(t, conn, statusHeartbeatTimeout, window+3*time.Second)
+}
+
+// lines is a log sink a test can read while the server is still writing it.
+type lines struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// closed returns the "session closed" lines written so far.
+func (l *lines) closed() []map[string]any {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []map[string]any
+	for _, line := range bytes.Split(l.b.Bytes(), []byte("\n")) {
+		var m map[string]any
+		if json.Unmarshal(line, &m) == nil && m["msg"] == "session closed" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// The close line carries the cause Session.Close was given (CANT-375): the
+// status and reason the server chose, and not whatever error the read loop ran
+// into. A watchdog close still says heartbeat timeout.
+func TestTheCloseLineCarriesTheCauseTheServerChose(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		close  func(*Session)
+		status websocket.StatusCode
+		reason string
+	}{
+		{"Session.Close", func(s *Session) { go func() { _ = s.Close(4003, "superseded") }() }, 4003, "superseded"},
+		{"watchdog", func(*Session) {}, statusHeartbeatTimeout, "heartbeat timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStubs(t)
+			log := &lines{}
+			d := s.deps()
+			d.Logger = slog.New(slog.NewJSONHandler(log, nil))
+			d.HeartbeatIntervalSec = testHeartbeatInterval
+			d.MissedPongLimit = testHeartbeatLimit
+			conn, _ := open(t, serve(t, d), s)
+			defer conn.CloseNow()
+
+			tc.close(<-s.attached)
+			expectCloseWithin(t, conn, tc.status, testHeartbeatWindow()+5*time.Second)
+			select {
+			case <-s.detached:
+			case <-time.After(15 * time.Second):
+				t.Fatal("no detach")
+			}
+
+			got := log.closed()
+			if len(got) != 1 {
+				t.Fatalf("session closed lines = %v, want exactly one", got)
+			}
+			if got[0]["reason"] != tc.reason || got[0]["status"] != float64(tc.status) {
+				t.Errorf("close line = %v, want reason %q status %d", got[0], tc.reason, tc.status)
+			}
+		})
 	}
 }
 

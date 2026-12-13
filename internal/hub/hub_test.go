@@ -34,6 +34,7 @@ type peer struct {
 
 	mu       sync.Mutex
 	closes   []websocket.StatusCode
+	reason   string
 	closeNow int
 	detach   func()
 }
@@ -58,9 +59,10 @@ func (p *peer) Send(ctx context.Context, f wire.ServerFrame) error {
 	return nil
 }
 
-func (p *peer) Close(status websocket.StatusCode, _ string) error {
+func (p *peer) Close(status websocket.StatusCode, reason string) error {
 	p.mu.Lock()
 	p.closes = append(p.closes, status)
+	p.reason = reason
 	d := p.detach
 	p.mu.Unlock()
 	if d != nil {
@@ -84,6 +86,13 @@ func (p *peer) closedWith() []websocket.StatusCode {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]websocket.StatusCode(nil), p.closes...)
+}
+
+// closedFor is the reason the last Close carried.
+func (p *peer) closedFor() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reason
 }
 
 func (p *peer) closedNow() int {
