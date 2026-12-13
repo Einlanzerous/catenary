@@ -34,7 +34,10 @@ func muteHandler(d Deps) http.HandlerFunc {
 		}
 		switch err := d.SetMuted(r.Context(), conv, caller.UserID, req.Muted); {
 		case errors.Is(err, store.ErrNotAMember):
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "not_a_member"})
+			// The code and the status are the store's row for this cause.
+			var se *store.SendError
+			_ = errors.As(store.SendErrorFor(err), &se)
+			writeJSON(w, se.HTTPStatus(), se.Wire("mute refused"))
 		case err != nil:
 			d.Logger.ErrorContext(r.Context(), "mute failed",
 				"viewer_id", caller.UserID, "conversation_id", conv, "error", err)
