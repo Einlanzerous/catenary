@@ -29,7 +29,8 @@ import (
 // false sever costs one reconnect.
 //
 // THE MINIMUM AGE keeps a probe out of a sibling's attach-to-`ready` window. A
-// ghost is always older, because it lived through at least one ping.
+// socket that dies and is redialed younger than this is not probed: its ghost
+// is left to the heartbeat watchdog.
 //
 // A variable and not a constant so that tests can shorten it, and an atomic one
 // so that writing it cannot race a hub an earlier test left running (CANT-115).
