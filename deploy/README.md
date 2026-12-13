@@ -94,6 +94,10 @@ One without the other **refuses to boot**, with a message naming the missing var
 
 **The contract is `provision/openapi.yaml`, versioned by the tag `provision-v1`.** It is not part of `schema/`, no generator reads it, and a test in `server/spec` drives every operation against the real handlers and fails when they disagree with it. PRSR-50 pins the tag, which is invariant 4's arrangement for the shared ASR service pointed the other way round.
 
+## Backups
+
+Catenary's database backups are `construct-server`'s job: see `construct-server/docs/backups.md`.
+
 ## Media
 
 **Uploaded media lives on local disk, on a volume the deployment mounts.** The decision is `docs/decisions/cant-47-media-storage.md`; this is what a deployment needs from it.
@@ -105,7 +109,15 @@ One without the other **refuses to boot**, with a message naming the missing var
 | `CATENARY_MAX_IMAGE_BYTES` | byte cap on an image upload. Default 16 MiB. Images are decoded and re-encoded on upload (JPEG, PNG, GIF first frame and WebP; HEIC and AVIF are `415`), so the process holds the decoded image in memory per concurrent upload: up to about **560 MiB** for one image at the 48-megapixel limit (a progressive JPEG with an orientation tag is the worst case), far more than the 16 MiB file cap suggests |
 | `CATENARY_MAX_VOICE_BYTES` | byte cap on a voice upload. Default 8 MiB |
 
-The directory must be **writable by `nobody`**, the image's user, and a directory that is not refuses to boot naming the variable rather than failing at the first upload. `tmp/` is emptied at every boot. **Media is not in Postgres, so it is not in a database backup**: the volume is a `construct-backup` source, taken **after** the database so a restored message never points at a blob the media snapshot lacks (CANT-47 section 6). The `construct-server` change is **SERV-244**; this file holds the decision, not a compose fragment.
+The directory must be **writable by `nobody`**, the image's user, and a directory that is not refuses to boot naming the variable rather than failing at the first upload. `tmp/` is emptied at every boot. **Media is not in Postgres, so it is not in a database backup**: the volume has to be a `construct-backup` source, taken **after** the database so a restored message never points at a blob the media snapshot lacks (CANT-47 section 6). That stage is not built (SERV-254). The `construct-server` change is **SERV-244**; this file holds the decision, not a compose fragment.
+
+## Push
+
+**Off until `CATENARY_FCM_SERVICE_ACCOUNT` is set.** Unset, there is no `/push-token` route, no wake is sent and nothing is said to Google. Set, it is the Firebase service-account key of the `catenary-service` project (CANT-72), as the console issues it, base64-encoded. It is a secret: a person puts it in Signet and `construct-server` passes it to the `catenary` service, the same rule `CATENARY_DB_PASSWORD` follows. A value that does not parse refuses to boot, and the refusal never quotes it.
+
+**What leaves the estate is a fixed wake.** Every send is `{"data":{"type":"wake"}}`, high priority, to one registration token: no message, conversation, sender or count. The app fetches what happened over `/sync`. The process needs outbound HTTPS to `oauth2.googleapis.com` and `fcm.googleapis.com`.
+
+**Checking it reaches a phone.** `docker exec catenary catenary push test <handle>` sends one wake to every device that person has registered and prints a line per device, without tokens. "accepted by FCM" is Google's answer; delivery shows on the phone under `adb shell dumpsys activity service com.google.android.gms/.gcm.GcmService`.
 
 ## Push
 

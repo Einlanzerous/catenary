@@ -115,7 +115,7 @@ test('criterion 14 · what is not terminal', async (tc) => {
       const r = credRig()
       await c.arrange(r)
       let terminal = 'none'
-      r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {} })
+      r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {}, edgeAuthRequired() {} })
       assert.notEqual(await r.c.attemptIfDue(), 'terminal')
       assert.equal(terminal, 'none')
     })
@@ -136,12 +136,12 @@ test('criterion 14 · negative controls neverTerminal and alwaysTerminal each br
   const never = credRig({ faults: { neverTerminal: true } })
   never.net.family.revoked = true
   let kind = 'none'
-  never.c.attach({ terminal: (x) => (kind = x.kind), notify() {} })
+  never.c.attach({ terminal: (x) => (kind = x.kind), notify() {}, edgeAuthRequired() {} })
   assert.equal(await never.c.attemptIfDue(), 'failed')
   assert.equal(kind, 'none', 'neverTerminal: a revoked device keeps trying for ever')
 
   const always = credRig({ faults: { alwaysTerminal: true }, script: [PROXY_401] })
-  always.c.attach({ terminal: (x) => (kind = x.kind), notify() {} })
+  always.c.attach({ terminal: (x) => (kind = x.kind), notify() {}, edgeAuthRequired() {} })
   assert.equal(await always.c.attemptIfDue(), 'terminal')
   assert.equal(kind, 'credential', 'alwaysTerminal: a hop’s 401 logs the person out')
 })

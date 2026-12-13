@@ -88,6 +88,10 @@ export interface TransportStatus {
   attempt: number
   /** When the pending dial goes out, wall-clock ms; null when none is pending. */
   nextDialAt: number | null
+  /** The edge wants a sign-in (CANT-400): no dial, `/sync` or refresh until
+   *  the page has navigated through it. `nextDialAt` is then that navigation,
+   *  when it is waiting out its interval. */
+  edgeAuth: boolean
   stats: Stats
   /** Go's `Status.Messages` and `Status.Wipes`, which the soak's predicates
    *  read: how many messages the journal holds, and how many wipes it has been
@@ -136,9 +140,14 @@ function isFirstAttempt(status: TransportStatus): boolean {
   return (
     st.readys === 0 && st.dialErrors === 0 && !closed && st.syncErrors === 0 &&
     st.heartbeatSevers === 0 && st.dials <= 1 && status.attempt <= 1 &&
-    status.refreshHold === 'none' && !status.tokenRefused
+    status.refreshHold === 'none' && !status.tokenRefused && !status.edgeAuth
   )
 }
+
+/** CANT-391: a lost connection is not reported while it is being repaired —
+ *  this many retries, and no longer than this, whichever runs out first. */
+export const QUIET_RETRIES = 3
+export const QUIET_MS = 10_000
 
 /**
  * What `ConnectionBanner` reads, from what the transport knows. Pure: `now`
@@ -148,10 +157,15 @@ function isFirstAttempt(status: TransportStatus): boolean {
  * §6): an offline device that is also terminal is told it is terminal. Then
  * `offline` when the browser says so; then `live` or `resyncing` for a ready
  * session; `connecting` for the first attempt of a transport that has not yet
- * reported a failure or a session (CANT-303); and `reconnecting` for everything
- * between dials after that.
+ * reported a failure or a session (CANT-303); `connecting` too, which draws no
+ * banner, while a drop is still within its quiet retries (CANT-391); and
+ * `reconnecting` for everything after that. `downForMs` is how long no session
+ * has been ready, and absent reports at once.
  */
-export function connectionInfo(status: TransportStatus, env: { now: number; online?: boolean }): ConnectionInfo {
+export function connectionInfo(
+  status: TransportStatus,
+  env: { now: number; online?: boolean; downForMs?: number },
+): ConnectionInfo {
   const extra = {
     refreshHold: status.refreshHold,
     tokenRefused: status.tokenRefused,
@@ -183,7 +197,9 @@ export function connectionInfo(status: TransportStatus, env: { now: number; onli
       ...extra,
     }
   }
-  if (isFirstAttempt(status)) return { state: 'connecting', ...extra }
+  const quiet =
+    env.downForMs !== undefined && env.downForMs < QUIET_MS && status.attempt <= QUIET_RETRIES && !status.edgeAuth
+  if (quiet || isFirstAttempt(status)) return { state: 'connecting', ...extra }
   return {
     state: 'reconnecting',
     attempt: Math.max(1, status.attempt),

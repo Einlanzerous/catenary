@@ -123,7 +123,7 @@ test('TestAnUnknownOutcomeIsRecoveredByWalkingTheChain', async (t) => {
 test('TestWithoutTheChainOneLostResponseCostsTheDevice (negative control noChain)', async () => {
   const r = credRig({ script: [LOSE_RESPONSE], faults: { noChain: true } })
   let terminal = ''
-  r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {} })
+  r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {}, edgeAuthRequired() {} })
   assert.equal(await r.c.attemptIfDue(), 'failed', 'the lost response was noticed')
   assert.equal(await r.c.attemptIfDue(), 'terminal', 'the spent token was presented, and the device is gone')
   assert.equal(terminal, 'credential')
@@ -134,7 +134,7 @@ test('TestWithoutTheChainOneLostResponseCostsTheDevice (negative control noChain
 test('TestARevokedDeviceWalksToTheOldestTokenAndStops', async () => {
   const r = credRig({ script: [LOSE_RESPONSE, LOSE_RESPONSE] })
   let terminal = ''
-  r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {} })
+  r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {}, edgeAuthRequired() {} })
   for (let i = 0; i < 2; i++) assert.equal(await r.c.attemptIfDue(), 'failed')
   r.net.family.revoked = true
   assert.equal(await r.c.attemptIfDue(), 'terminal')
@@ -280,7 +280,7 @@ test('the delayed original collides with its own retry — and negative control 
   await t.test('proposeAfresh: the retry is a spent token, and the device is gone', async () => {
     const r = race({ proposeAfresh: true })
     let terminal = ''
-    r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {} })
+    r.c.attach({ terminal: (x) => (terminal = x.kind), notify() {}, edgeAuthRequired() {} })
     assert.equal(await r.c.attemptIfDue(), 'failed')
     assert.equal(await r.c.attemptIfDue(), 'terminal')
     assert.equal(terminal, 'credential')

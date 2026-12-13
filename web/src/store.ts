@@ -65,10 +65,12 @@ import {
   consoleLogger,
   createRefreshingCredential,
   createTransport,
+  edgeAwareFetch,
   heldCredential,
   project as projectJournal,
   projectApplied,
   type CredentialStore,
+  type EdgePage,
   type Journal,
   type Lock,
   type Logger,
@@ -979,12 +981,19 @@ export function roomsPendingIn(conversations: readonly Conversation[], messages:
   return conversations.filter((c) => (held.get(c.id) ?? 0) < c.headSeq).length
 }
 
+/** When the session was last found not ready, for the banner's quiet bound
+ *  (CANT-391); null while one is. */
+let downSince: number | null = null
+
 /** The banner's facts, from the transport's status. `roomsPending` rides
  *  only beside a real `total`: "0 ROOMS PENDING" before a page has landed
  *  would be the same false claim a 0 / 0 is. */
 function showStatus(s: TransportStatus) {
+  const now = Date.now()
+  downSince = s.ready ? null : (downSince ?? now)
   const info = connectionInfo(s, {
-    now: Date.now(),
+    now,
+    downForMs: downSince === null ? 0 : now - downSince,
     online: typeof navigator !== 'undefined' ? navigator.onLine : undefined,
   })
   if (info.state === 'resyncing' && info.total !== undefined) {
@@ -1433,6 +1442,8 @@ export interface SessionSeams {
   fetch?: typeof globalThis.fetch
   WebSocket?: WebSocketCtor
   logger?: Logger
+  /** The page the edge's sign-in wall is recovered in. Default: the browser's. */
+  edgePage?: EdgePage
   /** The preview call. Default: the real one over the SAME credential. */
   linkPreviews?: LinkPreviewClient
   /** The outbox's `Uploader`. Default: the real one (`createUploader`) over
@@ -1509,6 +1520,7 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
     state.read.clear()
   }
   state.typing = {}
+  downSince = null
   const logger = seams.logger ?? consoleLogger
   // ONE CREDENTIAL INSTANCE FOR THE SESSION: the transport's and the uploader's
   // are the same object, so a refresh by one is never a second presentation of
@@ -1524,11 +1536,18 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
     baseUrl: seams.baseUrl,
     credential,
     logger,
+    ...(seams.edgePage ? { edgePage: seams.edgePage } : {}),
     clientVersion: webClientVersion(),
     ...(seams.journal ? { journal: seams.journal } : {}),
     ...(seams.fetch ? { fetch: seams.fetch } : {}),
     ...(seams.WebSocket ? { WebSocket: seams.WebSocket } : {}),
   })
+  // EVERY OTHER CALL OF THIS SESSION MEETS THE SAME EDGE (CANT-400). The
+  // transport and the credential wrap their own.
+  const fetchFn = edgeAwareFetch(
+    seams.fetch ?? ((input, init) => globalThis.fetch(input, init)),
+    () => transport.edgeAuthRequired(),
+  )
   // The one place the header's transport word gets its input, and only once
   // a transport exists over it: `createTransport` throws on an origin it
   // cannot dial, and an origin nothing was built over is not one to name.
@@ -1555,7 +1574,7 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
         baseUrl: seams.baseUrl,
         store: seams.store,
         ...(seams.lock ? { lock: seams.lock } : {}),
-        ...(seams.fetch ? { fetch: seams.fetch } : {}),
+        fetch: fetchFn,
       }),
     afterCreated: () => transport.catchUp(),
   })
@@ -1577,14 +1596,14 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
   }
   configureLinkPreviews(
     seams.linkPreviews ??
-      createLinkPreviewClient({ baseUrl: seams.baseUrl, credential, ...(seams.fetch ? { fetch: seams.fetch } : {}) }),
+      createLinkPreviewClient({ baseUrl: seams.baseUrl, credential, fetch: fetchFn }),
   )
   transport.start()
   showStatus(transport.status())
   await useTransport(transport, logger, {
     uploader:
       seams.uploader ??
-      createUploader({ baseUrl: seams.baseUrl, credential, ...(seams.fetch ? { fetch: seams.fetch } : {}) }),
+      createUploader({ baseUrl: seams.baseUrl, credential, fetch: fetchFn }),
   })
   return true
 }

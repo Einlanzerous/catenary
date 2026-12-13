@@ -13,7 +13,7 @@ flutter run               # a device on adb, or `-d linux` once CANT-45 lands
 
 ## Installing on a device
 
-There is no release lane yet, so the phone gets a debug build by hand. The toolchain lives in `~/dev-tools` on the estate server and is not on `PATH`.
+Testers get the app from the Play internal testing track, which `.github/workflows/mobile-release.yml` feeds on every `v*` tag ([android/RELEASE.md](android/RELEASE.md)). For a development phone, install a debug build by hand. The toolchain lives in `~/dev-tools` on the estate server and is not on `PATH`.
 
 ```sh
 . ~/dev-tools/env.sh          # flutter 3.44.2, Temurin 17, adb

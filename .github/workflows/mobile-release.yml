@@ -1,0 +1,147 @@
+name: mobile-release
+
+# The Android app's release lane (CANT-54): a signed AAB on every `v*` tag
+# release-please cuts, uploaded to Play's internal testing track. The shape is
+# Argosy's and Lyceum's. Setup and runbook: app/android/RELEASE.md.
+#
+# Triggered by the tag, as publish.yml is: release.yml cuts it with a GitHub App
+# token, so it fires `tags:` workflows. `workflow_dispatch` rebuilds an
+# existing tag.
+#
+# Without the four signing secrets the run fails. Without
+# PLAY_SERVICE_ACCOUNT_JSON it still builds the signed AAB and keeps it as a
+# run artifact, which is how the first upload (manual, Google's rule) gets one.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. v0.29.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+env:
+  # The same pins as app.yml and ~/dev-tools/env.sh.
+  FLUTTER_VERSION: "3.44.2"
+  JAVA_VERSION: "17"
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  android:
+    name: signed AAB to Play internal testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      # versionName from the tag (v0.29.0 -> 0.29.0). versionCode is a Unix
+      # timestamp, Lyceum's rule: Play requires it to increase across all
+      # uploads, a rebuild of the same tag included.
+      - name: derive version
+        id: ver
+        run: |
+          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::'$TAG' is not vX.Y.Z"
+            exit 1
+          fi
+          echo "name=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "code=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: decode upload keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::secret $name is not set — see app/android/RELEASE.md"
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ] || exit 1
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+          cat > android/key.properties <<EOF
+          storeFile=upload-keystore.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: build signed AAB
+        run: |
+          flutter build appbundle --release \
+            --build-name="${{ steps.ver.outputs.name }}" \
+            --build-number="${{ steps.ver.outputs.code }}"
+
+      # A dispatch builds the tag's own build.gradle.kts, and one from before
+      # CANT-54 signs a release with the debug key and succeeds.
+      - name: the bundle is not signed with the debug key
+        run: |
+          certs=$(keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab)
+          grep -q 'Owner:' <<<"$certs" || { echo "::error::no signer certificate read from the bundle"; exit 1; }
+          if grep -q 'CN=Android Debug' <<<"$certs"; then
+            echo "::error::$TAG signs a release with the debug key; build a tag that carries CANT-54"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catenary-${{ env.TAG }}-aab
+          path: app/build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      # The service account is in the environment of these two steps only.
+      - name: gate on Play secret
+        id: play
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_JSON" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: write Play service account
+        if: steps.play.outputs.enabled == 'true'
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: printf '%s' "$PLAY_JSON" > play-service-account.json
+
+      - name: upload to the Play internal testing track
+        if: steps.play.outputs.enabled == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: app/play-service-account.json
+          packageName: dev.dodson.catenary
+          releaseFiles: app/build/app/outputs/bundle/release/app-release.aab
+          track: internal
+
+      - name: note that Play was skipped
+        if: steps.play.outputs.enabled != 'true'
+        run: echo "::warning::Not uploaded to Play — PLAY_SERVICE_ACCOUNT_JSON is not set (app/android/RELEASE.md)."

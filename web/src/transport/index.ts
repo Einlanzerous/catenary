@@ -23,10 +23,20 @@ export { MemoryJournal, StagedJournal } from './journal'
 export type { Applied, Journal, JournalSnapshot, LiveWrite, MemoryJournalOptions } from './journal'
 export { IdbJournal, JournalStale, JournalWriteAborted } from './idb-journal'
 export type { IdbJournalOptions } from './idb-journal'
-export { connectionInfo, emptyStats } from './status'
+export { connectionInfo, emptyStats, QUIET_MS, QUIET_RETRIES } from './status'
 export type { JournalError, Stats, TransportStatus } from './status'
 export { EMPTY_PROJECTION, project, projectApplied } from './project'
 export type { Projection } from './project'
+export {
+  browserEdgePage,
+  edgeAwareFetch,
+  EdgeAuthRequired,
+  edgeReloadUrl,
+  EDGE_PARAM,
+  EDGE_RELOAD_MIN_INTERVAL_MS,
+  stripEdgeParam,
+} from './edge'
+export type { EdgePage } from './edge'
 export { heldCredential, isCatenaryUnauthorized } from './credential'
 export type { Credential, CredentialHost, CredentialSeam, CredentialStatus, RefreshHold } from './credential'
 export {
