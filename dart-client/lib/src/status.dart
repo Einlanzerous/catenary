@@ -166,6 +166,7 @@ final class TransportStatus {
     required this.wipes,
     required this.headSeqTotal,
     required this.journalError,
+    this.edgeAuth = false,
   });
 
   final Terminal terminal;
@@ -210,6 +211,10 @@ final class TransportStatus {
   /// does not fall back to memory; it says it could not write.
   final JournalError? journalError;
 
+  /// The web's edge sign-in wall (CANT-400): a browser's redirect, which this
+  /// client does not detect, so it is always false here.
+  final bool edgeAuth;
+
   Map<String, Object?> toJson() => {
         'terminal': terminal.toJson(),
         'refreshHold': refreshHold.name,
@@ -229,5 +234,6 @@ final class TransportStatus {
         'wipes': wipes,
         'headSeqTotal': headSeqTotal,
         'journalError': journalError?.toJson(),
+        'edgeAuth': edgeAuth,
       };
 }

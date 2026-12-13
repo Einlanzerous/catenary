@@ -112,6 +112,9 @@ const host: CredentialHost = {
     accountState.terminal = t
   },
   notify() {},
+  // The account view has its own RETRY; the live session's `/sync` is what
+  // recovers from the edge's sign-in wall (CANT-400).
+  edgeAuthRequired() {},
 }
 
 /**

@@ -48,7 +48,7 @@ const terminal = computed(() => {
     <span class="dot pulse" />
     <span class="text">Connection lost — reconnecting</span>
     <span class="count tnum">
-      attempt {{ c.attempt }} · retry in {{ duration(c.retryInSec ?? 0) }}
+      attempt {{ c.attempt }} · retry in {{ duration((c.retryInSec ?? 0) * 1000) }}
     </span>
     <button class="action" @click="retryNow">RETRY NOW</button>
   </div>

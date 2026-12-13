@@ -4,8 +4,11 @@ import { credentialStore, onEnrolled, reportDevice } from './account'
 import { describeBrowser } from './devices'
 import { restartAfterEnrollment } from './enrolled'
 import { endSession, liveTransport, openAccount, setTheme, startSession, state } from './store'
-import { IdbJournal, type Journal } from './transport'
+import { IdbJournal, stripEdgeParam, type Journal } from './transport'
 import './styles/base.css'
+
+// A page the edge's sign-in sent back carries `?edge=` (CANT-400).
+stripEdgeParam()
 
 // Dark is primary; light is derived. Honour an explicit OS preference, but
 // default to dark rather than to whatever the machine happens to say.

@@ -88,6 +88,10 @@ export interface TransportStatus {
   attempt: number
   /** When the pending dial goes out, wall-clock ms; null when none is pending. */
   nextDialAt: number | null
+  /** The edge wants a sign-in (CANT-400): no dial, `/sync` or refresh until
+   *  the page has navigated through it. `nextDialAt` is then that navigation,
+   *  when it is waiting out its interval. */
+  edgeAuth: boolean
   stats: Stats
   /** Go's `Status.Messages` and `Status.Wipes`, which the soak's predicates
    *  read: how many messages the journal holds, and how many wipes it has been
@@ -136,7 +140,7 @@ function isFirstAttempt(status: TransportStatus): boolean {
   return (
     st.readys === 0 && st.dialErrors === 0 && !closed && st.syncErrors === 0 &&
     st.heartbeatSevers === 0 && st.dials <= 1 && status.attempt <= 1 &&
-    status.refreshHold === 'none' && !status.tokenRefused
+    status.refreshHold === 'none' && !status.tokenRefused && !status.edgeAuth
   )
 }
 
