@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dark theme's accent-mark and surface-base, as
+     web/src/styles/tokens.css has them. test/launcher_icon_test.dart holds
+     these to app/lib/tokens.dart. -->
+<resources>
+    <color name="ic_launcher_tile">#E5A03C</color>
+    <color name="ic_launcher_cut">#0B0D0E</color>
+</resources>
