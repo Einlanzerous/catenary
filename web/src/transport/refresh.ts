@@ -36,6 +36,7 @@ import {
   type CredentialStore,
   type StoredCredential,
 } from './credential-store'
+import { edgeAwareFetch } from './edge'
 import { type Faults, NO_FAULTS } from './faults'
 import { CHAIN_WARN_LENGTH, gateOpen, nextRefreshAt, readStamp, refreshHoldAt } from './hold'
 import { refusedHoldAt } from './refused'
@@ -193,7 +194,10 @@ export class RefreshingCredential implements CredentialSeam {
   constructor(cfg: RefreshingCredentialConfig) {
     this.store = cfg.store
     this.lock = cfg.lock ?? browserLock()
-    this.fetchFn = cfg.fetch ?? ((input, init) => globalThis.fetch(input, init))
+    this.fetchFn = edgeAwareFetch(
+      cfg.fetch ?? ((input, init) => globalThis.fetch(input, init)),
+      () => this.host?.edgeAuthRequired(),
+    )
     this.now = cfg.now ?? (() => Date.now())
     this.timers = cfg.timers ?? browserTimers
     this.random = cfg.random ?? cryptoRandom

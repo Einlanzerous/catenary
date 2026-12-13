@@ -27,6 +27,16 @@ export { connectionInfo, emptyStats } from './status'
 export type { JournalError, Stats, TransportStatus } from './status'
 export { EMPTY_PROJECTION, project, projectApplied } from './project'
 export type { Projection } from './project'
+export {
+  browserEdgePage,
+  edgeAwareFetch,
+  EdgeAuthRequired,
+  edgeReloadUrl,
+  EDGE_PARAM,
+  EDGE_RELOAD_MIN_INTERVAL_MS,
+  stripEdgeParam,
+} from './edge'
+export type { EdgePage } from './edge'
 export { heldCredential, isCatenaryUnauthorized } from './credential'
 export type { Credential, CredentialHost, CredentialSeam, CredentialStatus, RefreshHold } from './credential'
 export {

@@ -49,6 +49,7 @@ import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, advance, jitteredWait, resetsRamp, unit
 import { CatchUp } from './catchup'
 import { type CloseVerdict, classifyClose, closeStatusKey } from './closes'
 import { type Credential, type CredentialSeam, isCatenaryUnauthorized } from './credential'
+import { EDGE_RELOAD_MIN_INTERVAL_MS, type EdgePage, browserEdgePage, edgeAwareFetch } from './edge'
 import { type Faults, NO_FAULTS } from './faults'
 import { Heartbeat } from './heartbeat'
 import { JournalStale } from './idb-journal'
@@ -100,6 +101,9 @@ export interface TransportConfig {
   random?: RandomBytes
   lifecycle?: Lifecycle
   logger?: Logger
+  /** The page the edge's sign-in wall is recovered in (CANT-400). Default: the
+   *  browser's own. */
+  edgePage?: EdgePage
 
   /** The dial ramp's floor and ceiling. FOR RIGS ONLY, as Go's
    *  `Config.BackoffMin`/`BackoffMax` are: soakrig runs both cohorts at
@@ -141,6 +145,11 @@ export interface Transport {
   start(): void
   /** A clean close (1000). Not terminal; `start()` again resumes. */
   stop(): void
+  /** The edge redirected a request (CANT-400): stop dialing, `/sync` and
+   *  refreshing, and navigate the page through the login. The credential and
+   *  the journal are untouched. For this transport's own calls and for every
+   *  other call made beside it. */
+  edgeAuthRequired(): void
   status(): TransportStatus
   /** Called with a fresh status on every change. Returns the unsubscribe. */
   subscribe(fn: (s: TransportStatus) => void): () => void
@@ -240,6 +249,7 @@ class SocketTransport implements Transport {
   private readonly lifecycle: Lifecycle
   private readonly log: Logger
   private readonly faults: Faults
+  private readonly edgePage: EdgePage
   private readonly httpBase: string
   private readonly wsUrl: string
   private readonly clientInfo: string
@@ -255,6 +265,11 @@ class SocketTransport implements Transport {
   private abort: AbortController | null = null
   private unlisten: (() => void) | null = null
   private terminal: Terminal = NOT_TERMINAL
+  /** The edge wants a sign-in (CANT-400). Only a navigation ends it. */
+  private edge = false
+  private edgeReloadAt: number | null = null
+  private edgeTimer: unknown = null
+  private edgeUnlisten: (() => void) | null = null
 
   private session: Session | null = null
   /** The socket `send` writes to: published only once the hello is on it. */
@@ -309,7 +324,10 @@ class SocketTransport implements Transport {
     this.cred = cfg.credential
     this.journal = cfg.journal ?? new MemoryJournal()
     this.WS = cfg.WebSocket ?? (globalThis.WebSocket as unknown as WebSocketCtor)
-    this.fetchFn = cfg.fetch ?? ((input, init) => globalThis.fetch(input, init))
+    this.fetchFn = edgeAwareFetch(cfg.fetch ?? ((input, init) => globalThis.fetch(input, init)), () =>
+      this.edgeAuthRequired(),
+    )
+    this.edgePage = cfg.edgePage ?? browserEdgePage()
     this.now = cfg.now ?? (() => Date.now())
     this.timers = cfg.timers ?? browserTimers
     this.random = cfg.random ?? cryptoRandom
@@ -361,6 +379,7 @@ class SocketTransport implements Transport {
     this.cred.attach({
       terminal: (t) => this.enterTerminal(t),
       notify: () => this.notify(),
+      edgeAuthRequired: () => this.edgeAuthRequired(),
     })
   }
 
@@ -368,6 +387,10 @@ class SocketTransport implements Transport {
 
   start(): void {
     if (this.started) return
+    if (this.edge) {
+      this.log.warn('start refused: the edge wants a sign-in; only a navigation ends it')
+      return
+    }
     if (this.terminal.kind !== 'none') {
       this.log.warn('start refused: this transport is terminal; a relaunch is a new transport', {
         kind: this.terminal.kind,
@@ -384,9 +407,21 @@ class SocketTransport implements Transport {
   }
 
   stop(): void {
+    this.disarmEdge()
     if (!this.started) return
     this.halt()
     this.notify()
+  }
+
+  edgeAuthRequired(): void {
+    if (this.edge || !this.started || this.terminal.kind !== 'none') return
+    this.edge = true
+    this.log.warn('the edge wants a sign-in: not reconnecting until the page has been through it')
+    this.halt()
+    this.edgeUnlisten = this.lifecycle.subscribe((e) => {
+      if (e === 'visible' || e === 'pageshow' || e === 'online' || e === 'resume') this.recoverEdge()
+    })
+    this.recoverEdge()
   }
 
   status(): TransportStatus {
@@ -415,7 +450,9 @@ class SocketTransport implements Transport {
       caughtUp: this.catchup.caughtUp(),
       cursor: this.journal.cursor(),
       attempt: this.attempt,
-      nextDialAt: this.nextDialAt,
+      // In the edge state the next attempt is the navigation itself.
+      nextDialAt: this.edge ? this.edgeReloadAt : this.nextDialAt,
+      edgeAuth: this.edge,
       stats,
       messages: this.journal.messageCount(),
       wipes: this.wipes,
@@ -460,6 +497,11 @@ class SocketTransport implements Transport {
   }
 
   retryNow(): void {
+    if (this.edge) {
+      // A person asked, so the interval does not apply.
+      if (this.terminal.kind === 'none' && this.edgePage.online()) this.edgePage.reload(this.now())
+      return
+    }
     if (this.terminal.kind !== 'none' || !this.started) return
     if (this.cred.refused()) {
       this.stats.dialsWithheld++
@@ -1151,6 +1193,38 @@ class SocketTransport implements Transport {
     this.stats.syncsWithheld++
     this.notify()
     return true
+  }
+
+  // --- the edge's sign-in wall (edge.ts) --------------------------------------------
+
+  /** Navigates now if the tab is visible, online and outside the interval;
+   *  otherwise a lifecycle event or the timer asks again. */
+  private recoverEdge(): void {
+    if (!this.edge) return
+    if (this.edgeTimer !== null) this.timers.clearTimeout(this.edgeTimer)
+    this.edgeTimer = null
+    this.edgeReloadAt = null
+    if (this.edgePage.visible() && this.edgePage.online()) {
+      const now = this.now()
+      const last = this.edgePage.lastReload()
+      // A stamp in the future is a clock set backwards: it holds nothing.
+      const due = last === null || last > now ? now : last + EDGE_RELOAD_MIN_INTERVAL_MS
+      if (now < due) {
+        this.edgeReloadAt = due
+        this.edgeTimer = this.timers.setTimeout(() => this.recoverEdge(), due - now)
+      } else {
+        this.edgePage.reload(now)
+      }
+    }
+    this.notify()
+  }
+
+  private disarmEdge(): void {
+    if (this.edgeTimer !== null) this.timers.clearTimeout(this.edgeTimer)
+    this.edgeTimer = null
+    this.edgeReloadAt = null
+    this.edgeUnlisten?.()
+    this.edgeUnlisten = null
   }
 
   // --- terminal, stop, notify -------------------------------------------------------

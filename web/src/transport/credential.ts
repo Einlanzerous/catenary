@@ -52,6 +52,8 @@ export interface CredentialHost {
   terminal(t: Terminal): void
   /** Something the status reports changed. */
   notify(): void
+  /** A request of this layer's met the edge's sign-in wall (CANT-400). */
+  edgeAuthRequired(): void
 }
 
 /**

@@ -373,7 +373,7 @@ async function chain(c: Case, faults: Partial<Faults>): Promise<string | null> {
     logger: silentLogger,
     faults,
   })
-  cred.attach({ terminal: (t) => terminals.push(t), notify: () => {} })
+  cred.attach({ terminal: (t) => terminals.push(t), notify: () => {}, edgeAuthRequired: () => {} })
 
   for (const [k, call] of calls.entries()) {
     steps = call.steps

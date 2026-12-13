@@ -65,10 +65,12 @@ import {
   consoleLogger,
   createRefreshingCredential,
   createTransport,
+  edgeAwareFetch,
   heldCredential,
   project as projectJournal,
   projectApplied,
   type CredentialStore,
+  type EdgePage,
   type Journal,
   type Lock,
   type Logger,
@@ -1433,6 +1435,8 @@ export interface SessionSeams {
   fetch?: typeof globalThis.fetch
   WebSocket?: WebSocketCtor
   logger?: Logger
+  /** The page the edge's sign-in wall is recovered in. Default: the browser's. */
+  edgePage?: EdgePage
   /** The preview call. Default: the real one over the SAME credential. */
   linkPreviews?: LinkPreviewClient
   /** The outbox's `Uploader`. Default: the real one (`createUploader`) over
@@ -1524,11 +1528,18 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
     baseUrl: seams.baseUrl,
     credential,
     logger,
+    ...(seams.edgePage ? { edgePage: seams.edgePage } : {}),
     clientVersion: webClientVersion(),
     ...(seams.journal ? { journal: seams.journal } : {}),
     ...(seams.fetch ? { fetch: seams.fetch } : {}),
     ...(seams.WebSocket ? { WebSocket: seams.WebSocket } : {}),
   })
+  // EVERY OTHER CALL OF THIS SESSION MEETS THE SAME EDGE (CANT-400). The
+  // transport and the credential wrap their own.
+  const fetchFn = edgeAwareFetch(
+    seams.fetch ?? ((input, init) => globalThis.fetch(input, init)),
+    () => transport.edgeAuthRequired(),
+  )
   // The one place the header's transport word gets its input, and only once
   // a transport exists over it: `createTransport` throws on an origin it
   // cannot dial, and an origin nothing was built over is not one to name.
@@ -1555,7 +1566,7 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
         baseUrl: seams.baseUrl,
         store: seams.store,
         ...(seams.lock ? { lock: seams.lock } : {}),
-        ...(seams.fetch ? { fetch: seams.fetch } : {}),
+        fetch: fetchFn,
       }),
     afterCreated: () => transport.catchUp(),
   })
@@ -1577,14 +1588,14 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
   }
   configureLinkPreviews(
     seams.linkPreviews ??
-      createLinkPreviewClient({ baseUrl: seams.baseUrl, credential, ...(seams.fetch ? { fetch: seams.fetch } : {}) }),
+      createLinkPreviewClient({ baseUrl: seams.baseUrl, credential, fetch: fetchFn }),
   )
   transport.start()
   showStatus(transport.status())
   await useTransport(transport, logger, {
     uploader:
       seams.uploader ??
-      createUploader({ baseUrl: seams.baseUrl, credential, ...(seams.fetch ? { fetch: seams.fetch } : {}) }),
+      createUploader({ baseUrl: seams.baseUrl, credential, fetch: fetchFn }),
   })
   return true
 }
