@@ -97,8 +97,8 @@ jobs:
       - run: flutter test
 
       # A DEBUG apk. It proves the Android half compiles — Gradle, the manifest
-      # and its placeholders, the bundled fonts — without a signing key, which
-      # nothing here has and no release lane yet needs.
+      # and its placeholders, the bundled fonts — without a signing key. The
+      # signed build is mobile-release.yml's, on a release tag.
       - run: flutter build apk --debug
 
       # CANT-327: the `record` plugin declares RECORD_AUDIO in its own library
