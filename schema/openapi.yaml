@@ -1054,6 +1054,7 @@ components:
     ConversationMuteRequest:
       type: "object"
       description: "PUT /conversations/{id}/mute (CANT-53). Sets whether the CALLER is notified about this conversation: a muted member is not sent a push wake, and reads Conversation.muted on every device from its next /sync. It changes nothing for any other member, and nothing about what they are sent or may read."
+      additionalProperties: false
       required:
         - "muted"
       properties:
