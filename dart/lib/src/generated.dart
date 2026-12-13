@@ -2524,6 +2524,35 @@ final class DeviceRevokeOthersResponse {
   });
 }
 
+/// `PUT /push-token` — the calling device registers, or replaces, the token a wake is
+/// sent to. The device is identified by its credential, never by the request, so one
+/// device cannot set another's. Sent on every launch and whenever the platform rotates
+/// the token; repeating it is harmless. `DELETE /push-token` takes no body and removes
+/// the calling device's registration. A revoked device is sent no wakes whatever it
+/// registered.
+final class PushTokenRequest {
+  const PushTokenRequest({
+    required this.token,
+  });
+
+  /// The push registration token this install's platform gave it (an FCM registration
+  /// token on Android). An opaque string that routes a wake to one install; it is not a
+  /// credential to this service and authorizes nothing here. Length-bounded by server
+  /// policy (`MaxPushTokenBytes`, not a protocol invariant).
+  final String token;
+
+  factory PushTokenRequest.fromJson(Object? v, [String p = "PushTokenRequest"]) {
+    final o = _obj(v, p);
+    return PushTokenRequest(
+      token: o["token"] == null ? _bad('${p}.token', 'required field is missing') : ((Object? v, String p) { final x = _str(v, p); if (!RegExp(r'^\S+$').hasMatch(x)) _bad(p, 'token must match ^\\S+\$, got "$x"'); return x; })(o["token"], '${p}.token'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => _compact({
+    "token": token,
+  });
+}
+
 /// `POST /conversations/{id}/messages` — the write path for a caller with no socket: a
 /// bot, an agent, a cron job. A THIN BODY OVER ClientSend AND DELIBERATELY NOT
 /// ClientSend ITSELF: `type` is a frame-union discriminator this request does not need,
@@ -2759,6 +2788,7 @@ const Map<String, WireCodec> codecs = {
   "DeviceListResponse": WireCodec(DeviceListResponse.fromJson, _encDeviceListResponse),
   "DevicePatchRequest": WireCodec(DevicePatchRequest.fromJson, _encDevicePatchRequest),
   "DeviceRevokeOthersResponse": WireCodec(DeviceRevokeOthersResponse.fromJson, _encDeviceRevokeOthersResponse),
+  "PushTokenRequest": WireCodec(PushTokenRequest.fromJson, _encPushTokenRequest),
   "MessageSendRequest": WireCodec(MessageSendRequest.fromJson, _encMessageSendRequest),
   "DirectConversationRequest": WireCodec(DirectConversationRequest.fromJson, _encDirectConversationRequest),
   "RosterEntry": WireCodec(RosterEntry.fromJson, _encRosterEntry),
@@ -2805,6 +2835,7 @@ Map<String, dynamic> _encDevice(Object v) => (v as Device).toJson();
 Map<String, dynamic> _encDeviceListResponse(Object v) => (v as DeviceListResponse).toJson();
 Map<String, dynamic> _encDevicePatchRequest(Object v) => (v as DevicePatchRequest).toJson();
 Map<String, dynamic> _encDeviceRevokeOthersResponse(Object v) => (v as DeviceRevokeOthersResponse).toJson();
+Map<String, dynamic> _encPushTokenRequest(Object v) => (v as PushTokenRequest).toJson();
 Map<String, dynamic> _encMessageSendRequest(Object v) => (v as MessageSendRequest).toJson();
 Map<String, dynamic> _encDirectConversationRequest(Object v) => (v as DirectConversationRequest).toJson();
 Map<String, dynamic> _encRosterEntry(Object v) => (v as RosterEntry).toJson();

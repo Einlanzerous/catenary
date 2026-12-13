@@ -2021,6 +2021,33 @@ export function encodeDeviceRevokeOthersResponse(v: DeviceRevokeOthersResponse):
   })
 }
 
+// `PUT /push-token` — the calling device registers, or replaces, the token a wake is
+// sent to. The device is identified by its credential, never by the request, so one
+// device cannot set another's. Sent on every launch and whenever the platform rotates
+// the token; repeating it is harmless. `DELETE /push-token` takes no body and removes
+// the calling device's registration. A revoked device is sent no wakes whatever it
+// registered.
+export interface PushTokenRequest {
+  // The push registration token this install's platform gave it (an FCM registration
+  // token on Android). An opaque string that routes a wake to one install; it is not a
+  // credential to this service and authorizes nothing here. Length-bounded by server
+  // policy (`MaxPushTokenBytes`, not a protocol invariant).
+  token: string
+}
+
+export function decodePushTokenRequest(v: unknown, p = "PushTokenRequest"): PushTokenRequest {
+  const o = asObj(v, p)
+  return {
+    token: o["token"] === undefined || o["token"] === null ? bad(`${p}.token`, 'required field is missing') : ((v: unknown, p: string): string => { const x = asStr(v, p); if (!/^\S+$/.test(x)) bad(p, `token must match ^\S+$, got ${JSON.stringify(x)}`); return x })(o["token"], `${p}.token`),
+  }
+}
+
+export function encodePushTokenRequest(v: PushTokenRequest): Record<string, unknown> {
+  return compact({
+    "token": v.token,
+  })
+}
+
 // `POST /conversations/{id}/messages` — the write path for a caller with no socket: a
 // bot, an agent, a cron job. A THIN BODY OVER ClientSend AND DELIBERATELY NOT
 // ClientSend ITSELF: `type` is a frame-union discriminator this request does not need,
@@ -2336,6 +2363,7 @@ export const codecs: Record<string, WireCodec> = {
   DeviceListResponse: { decode: (v) => decodeDeviceListResponse(v), encode: (v) => encodeDeviceListResponse(v as DeviceListResponse) },
   DevicePatchRequest: { decode: (v) => decodeDevicePatchRequest(v), encode: (v) => encodeDevicePatchRequest(v as DevicePatchRequest) },
   DeviceRevokeOthersResponse: { decode: (v) => decodeDeviceRevokeOthersResponse(v), encode: (v) => encodeDeviceRevokeOthersResponse(v as DeviceRevokeOthersResponse) },
+  PushTokenRequest: { decode: (v) => decodePushTokenRequest(v), encode: (v) => encodePushTokenRequest(v as PushTokenRequest) },
   MessageSendRequest: { decode: (v) => decodeMessageSendRequest(v), encode: (v) => encodeMessageSendRequest(v as MessageSendRequest) },
   DirectConversationRequest: { decode: (v) => decodeDirectConversationRequest(v), encode: (v) => encodeDirectConversationRequest(v as DirectConversationRequest) },
   RosterEntry: { decode: (v) => decodeRosterEntry(v), encode: (v) => encodeRosterEntry(v as RosterEntry) },

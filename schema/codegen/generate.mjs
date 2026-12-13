@@ -96,7 +96,7 @@ const byName = new Map(model.map((d) => [d.name, d]))
  * Token, Ping, Pong — are normal and neither rule touches them.
  * ------------------------------------------------------------------ */
 const SERVER_ROOTS = ['ServerFrame', 'SyncResponse', 'EnrollResponse', 'RefreshResponse', 'DeviceListResponse', 'DeviceRevokeOthersResponse', 'RosterResponse', 'LinkPreviewResponse']
-const CLIENT_ROOTS = ['ClientFrame', 'EnrollRequest', 'RefreshRequest', 'MessageSendRequest', 'DirectConversationRequest', 'CreateGroupRequest', 'LinkPreviewRequest', 'DevicePatchRequest']
+const CLIENT_ROOTS = ['ClientFrame', 'EnrollRequest', 'RefreshRequest', 'MessageSendRequest', 'DirectConversationRequest', 'CreateGroupRequest', 'LinkPreviewRequest', 'DevicePatchRequest', 'PushTokenRequest']
 
 /** Every $defs name a node references, at any depth. */
 function refsIn(node, out = new Set()) {

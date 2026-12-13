@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/magos/catenary/internal/media"
+	"github.com/magos/catenary/internal/push"
 )
 
 // DefaultPort is 4012, the next free slot in the estate's 40xx block. Read off
@@ -190,6 +191,13 @@ type Config struct {
 	// echoes what it was given because a port is not a credential.
 	ProvisionAddr  string
 	ProvisionToken string
+
+	// FCMServiceAccount is CATENARY_FCM_SERVICE_ACCOUNT: the Firebase
+	// service-account JSON, base64-encoded, that push wakes are sent with
+	// (CANT-51). OPTIONAL, and empty means push is off: no /push-token routes,
+	// no wakes and no outbound traffic to Google. It holds a private key: it
+	// comes from Signet, is validated by Load and is NEVER logged.
+	FCMServiceAccount string
 }
 
 // MinProvisionTokenBytes is the floor on CATENARY_PROVISION_TOKEN.
@@ -308,6 +316,13 @@ func Load() (Config, error) {
 	c.ProvisionToken = os.Getenv("CATENARY_PROVISION_TOKEN")
 	if err := c.validateProvisioning(); err != nil {
 		return c, err
+	}
+
+	c.FCMServiceAccount = strings.TrimSpace(os.Getenv("CATENARY_FCM_SERVICE_ACCOUNT"))
+	if c.FCMServiceAccount != "" {
+		if _, err := push.ParseAccount(c.FCMServiceAccount); err != nil {
+			return c, fmt.Errorf("config: CATENARY_FCM_SERVICE_ACCOUNT: %w", err)
+		}
 	}
 
 	return c, nil
