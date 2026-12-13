@@ -39,8 +39,6 @@ jobs:
     name: signed AAB to Play internal testing
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     defaults:
       run:
         working-directory: app
@@ -104,18 +102,39 @@ jobs:
             --build-name="${{ steps.ver.outputs.name }}" \
             --build-number="${{ steps.ver.outputs.code }}"
 
+      # A dispatch builds the tag's own build.gradle.kts, and one from before
+      # CANT-54 signs a release with the debug key and succeeds.
+      - name: the bundle is not signed with the debug key
+        run: |
+          certs=$(keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab)
+          grep -q 'Owner:' <<<"$certs" || { echo "::error::no signer certificate read from the bundle"; exit 1; }
+          if grep -q 'CN=Android Debug' <<<"$certs"; then
+            echo "::error::$TAG signs a release with the debug key; build a tag that carries CANT-54"
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: catenary-${{ env.TAG }}-aab
           path: app/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 
+      # The service account is in the environment of these two steps only.
+      - name: gate on Play secret
+        id: play
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_JSON" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: write Play service account
-        if: env.PLAY_JSON != ''
+        if: steps.play.outputs.enabled == 'true'
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: printf '%s' "$PLAY_JSON" > play-service-account.json
 
       - name: upload to the Play internal testing track
-        if: env.PLAY_JSON != ''
+        if: steps.play.outputs.enabled == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJson: app/play-service-account.json
@@ -124,5 +143,5 @@ jobs:
           track: internal
 
       - name: note that Play was skipped
-        if: env.PLAY_JSON == ''
+        if: steps.play.outputs.enabled != 'true'
         run: echo "::warning::Not uploaded to Play — PLAY_SERVICE_ACCOUNT_JSON is not set (app/android/RELEASE.md)."
