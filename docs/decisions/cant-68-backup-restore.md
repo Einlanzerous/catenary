@@ -25,7 +25,7 @@ Both times are upper bounds on the machine's work. They include typing the repos
 
 **Counts** matched the seeding run's record exactly: 24 users, 24 devices, 1 conversation, 24 members, 24,633 messages, 0 attachments, `log_counter` 24,633, and `last_seq` = `max(seq)` = 24,633. The restored database is 18,209,815 bytes. The live `catenary` database at the same time was 9,616,407 bytes, with 5 users, 2 conversations, 14 messages and 3 attachments.
 
-**Recipe.** `pg_dumpall --globals-only` output was filtered to role and membership statements with every password hash stripped, and loaded with `psql` (one error, `role "postgres" already exists`). `catenary` got a throwaway password. `pg_restore --create` exited 0 with no errors. `pg_restore -l` listed no ACL entries, so loading every role name was precaution and not necessity.
+**Recipe.** `pg_dumpall --globals-only` output was filtered to role and membership statements with every password hash stripped, and loaded with `psql` (one error, `role "postgres" already exists`). `catenary` got a throwaway password. `pg_restore --create` exited 0 with no errors. `pg_restore -l` listed no ACL entries, so loading every role name was precaution and not necessity. SERV-43 had already run this recipe once, untimed, on `chronicle`; what CANT-68 adds is the timing and everything after the restore.
 
 **Ordinal checks**, all passing:
 

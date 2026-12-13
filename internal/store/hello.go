@@ -29,8 +29,8 @@ package store
 // 81..100 it holds, and nothing here can tell. The WARN fires only if the
 // client reconnects before the log has regrown past its cursor. The fix is a
 // log generation id, minted at migration and carried on `ready` and
-// `SyncResponse`; that is a wire change and belongs to CANT-149, not here. In its window this outcome is
-// honest and costs one comparison, so it stays.
+// `SyncResponse`; that is a wire change and belongs to CANT-149, not here.
+// In its window this outcome is honest and costs one comparison, so it stays.
 
 import (
 	"context"
