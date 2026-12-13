@@ -126,6 +126,13 @@ type Deps struct {
 	// from the credential (Deps.Caller), never from the request.
 	RevokeOtherDevices func(ctx context.Context, viewer, keep uuid.UUID) (int64, error)
 
+	// SetPushToken and ClearPushToken serve PUT and DELETE /push-token
+	// (CANT-51) — store.SetPushToken and store.ClearPushToken, scoped by the
+	// calling credential's own user and device. Nil, which is every process with
+	// no push configured, means the routes are not registered.
+	SetPushToken   func(ctx context.Context, viewer, device uuid.UUID, token string) (bool, error)
+	ClearPushToken func(ctx context.Context, viewer, device uuid.UUID) error
+
 	// The socket. Authenticate, Hello and Send together register GET /ws; if
 	// any is nil the route does not exist — the same safe absence as CallerID,
 	// for the same reason. CANT-22.
@@ -372,6 +379,13 @@ func NewRouter(d Deps) http.Handler {
 	}
 	if d.RevokeOtherDevices != nil && d.Caller != nil {
 		mux.HandleFunc("POST /devices/revoke-others", revokeOtherDevicesHandler(d))
+	}
+
+	// CANT-51. Both or neither, with Caller: a registration that cannot be
+	// removed is not one to take.
+	if d.SetPushToken != nil && d.ClearPushToken != nil && d.Caller != nil {
+		mux.HandleFunc("PUT /push-token", setPushTokenHandler(d))
+		mux.HandleFunc("DELETE /push-token", clearPushTokenHandler(d))
 	}
 
 	// CANT-75. Both need a full Caller (device or bot), and the send route

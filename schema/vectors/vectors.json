@@ -1484,6 +1484,31 @@
       }
     },
     {
+      "name": "push_token_request",
+      "kind": "PushTokenRequest",
+      "expect": "roundtrip",
+      "why": "CANT-51. A registration token is opaque: punctuation and length survive unchanged.",
+      "json": {
+        "token": "fixture-registration-token:APA91b-not_a_real_token"
+      }
+    },
+    {
+      "name": "reject_push_token_request_without_token",
+      "kind": "PushTokenRequest",
+      "expect": "reject",
+      "why": "CANT-51. A registration with no token registers nothing; clearing is DELETE /push-token, never an empty PUT.",
+      "json": {}
+    },
+    {
+      "name": "reject_push_token_request_empty_token",
+      "kind": "PushTokenRequest",
+      "expect": "reject",
+      "why": "CANT-51. An empty string is not a token, and every decoder refuses it rather than leaving the server to store it.",
+      "json": {
+        "token": ""
+      }
+    },
+    {
       "name": "device_revoke_others_response",
       "kind": "DeviceRevokeOthersResponse",
       "expect": "roundtrip",

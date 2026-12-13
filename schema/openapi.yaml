@@ -1051,6 +1051,17 @@ components:
           maximum: 9007199254740991
           description: "How many of the caller's devices this call revoked: every live device except the one whose credential made the call. 0 means there was nothing to revoke, which is an ordinary answer and the answer to a repeat of the same call."
       description: "`POST /devices/revoke-others` — sign out everywhere else. The calling device is identified by its credential, never by the request, so a body is neither needed nor read. The count is informational: a client renders its device list from a fresh `GET /devices`, never from this number, because a device may have enrolled or been revoked between the call and the read."
+    PushTokenRequest:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "token"
+      properties:
+        token:
+          type: "string"
+          pattern: "^\\S+$"
+          description: "The push registration token this install's platform gave it (an FCM registration token on Android). An opaque string that routes a wake to one install; it is not a credential to this service and authorizes nothing here. Length-bounded by server policy (`MaxPushTokenBytes`, not a protocol invariant)."
+      description: "`PUT /push-token` — the calling device registers, or replaces, the token a wake is sent to. The device is identified by its credential, never by the request, so one device cannot set another's. Sent on every launch and whenever the platform rotates the token; repeating it is harmless. `DELETE /push-token` takes no body and removes the calling device's registration. A revoked device is sent no wakes whatever it registered."
     MessageSendRequest:
       type: "object"
       additionalProperties: false

@@ -740,6 +740,12 @@
       "column": "client",
       "note": "Written by the own-device PATCH."
     },
+    "PushTokenRequest.token": {
+      "kind": "column",
+      "table": "push_tokens",
+      "column": "token",
+      "note": "Written by PUT /push-token for the calling device, and read only to address a wake."
+    },
     "DeviceRevokeOthersResponse.revoked": {
       "kind": "derived",
       "note": "The number of rows the revoke-others UPDATE changed in this call, counted from its result and never stored. Derived rather than a column because it describes one call, not a state: a repeat returns 0 while the devices stay revoked."
