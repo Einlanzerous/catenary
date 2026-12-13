@@ -35,7 +35,7 @@ A client does not derive whether to stream from `ready.log_seq`, and does not mi
 
 ## What is open, stated so it does not read as closed
 
-- **`cursor_ahead` catches only the window before the log regrows past the cursor.** Restore to head 80, thirty messages land, and a client at cursor 100 sees head 110 — `behind`, with different messages under the same ordinals, and nothing here can tell. The fix is a log generation id minted at migration and carried on `ready` and `SyncResponse`; that is a wire change owned by **CANT-68**'s restore drill and **CANT-74**'s policy.
+- **`cursor_ahead` catches only the window before the log regrows past the cursor.** Restore to head 80, thirty messages land, and a client at cursor 100 sees head 110 — `behind`, with different messages under the same ordinals, and nothing here can tell. The fix is a log generation id minted at migration and carried on `ready` and `SyncResponse`; that is a wire change owned by **CANT-149**.
 - **The socket introduces a conversation via a `conversation` frame and its members' `user` frames on `ServerFrame`, emitted when the fan-out message is that conversation's first (`seq == 1`).** Decided by **CANT-103** (plan rev 3, ruling 0, picked E); built by **CANT-113** (the two frames) and **CANT-114** (the emission). A live client remains stale on conversation and user *changes* — a rename, a membership change, `muted` — until its next catch-up; that freshness half stays deferred, per CANT-103 ruling 2, to the ticket that writes the first such mutation.
 - **`membership_changed` and `retention_purge` have no producer.** **CANT-75** and **CANT-67** respectively.
 
