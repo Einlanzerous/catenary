@@ -61,7 +61,7 @@ The server's half is CANT-125: a proposal colliding with a stored hash is routed
 | `1008` preceded by `error{unauthorized}` or `error{wire_version_unsupported}` | **terminal.** The two codes the door produces directly, and the two that are the client's own fault. |
 | `1008` preceded by `error{internal}` | **reconnect, at maximum backoff.** `retryable` is not consulted. |
 | `1008` preceded by an `error` carrying any other code | reconnect with backoff |
-| `1001`, `1012`, `4000`, `4002`, abnormal closure | reconnect with backoff, then catch up |
+| `1001`, `1012`, `4000`, `4002`, `4003`, abnormal closure | reconnect with backoff, then catch up |
 | **any close code not listed here** — `1000`, `1009`, `1011`, or one a later server adds | **reconnect with backoff** |
 
 ***Preceded by*** means the **last frame before the close, carrying no `client_id`**. An earlier `error{rate_limited}` naming some `send` does not make a later bare `1008` read as transient. **Every frame clears it** — one the client cannot decode or does not recognise included — so an `error` followed by anything at all no longer precedes the close.
