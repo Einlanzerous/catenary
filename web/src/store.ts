@@ -981,12 +981,19 @@ export function roomsPendingIn(conversations: readonly Conversation[], messages:
   return conversations.filter((c) => (held.get(c.id) ?? 0) < c.headSeq).length
 }
 
+/** When the session was last found not ready, for the banner's quiet bound
+ *  (CANT-391); null while one is. */
+let downSince: number | null = null
+
 /** The banner's facts, from the transport's status. `roomsPending` rides
  *  only beside a real `total`: "0 ROOMS PENDING" before a page has landed
  *  would be the same false claim a 0 / 0 is. */
 function showStatus(s: TransportStatus) {
+  const now = Date.now()
+  downSince = s.ready ? null : (downSince ?? now)
   const info = connectionInfo(s, {
-    now: Date.now(),
+    now,
+    downForMs: downSince === null ? 0 : now - downSince,
     online: typeof navigator !== 'undefined' ? navigator.onLine : undefined,
   })
   if (info.state === 'resyncing' && info.total !== undefined) {
@@ -1513,6 +1520,7 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
     state.read.clear()
   }
   state.typing = {}
+  downSince = null
   const logger = seams.logger ?? consoleLogger
   // ONE CREDENTIAL INSTANCE FOR THE SESSION: the transport's and the uploader's
   // are the same object, so a refresh by one is never a second presentation of

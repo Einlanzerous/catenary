@@ -23,6 +23,7 @@ import assert from 'node:assert/strict'
 import { IDBFactory } from 'fake-indexeddb'
 import { watch } from 'vue'
 import { endSession, jumpTo, liveTransport, restoreOpenFromUrl, select, startSession, state } from '@/store'
+import { QUIET_RETRIES } from '@/transport'
 import { IdbJournal, MemoryCredentialStore, MemoryJournal, type Applied, type StoredCredential, type WebSocketLike } from '@/transport'
 import { bootstrapPage, conversation, deferred, flush, ME, message, OTHER, user, uuid } from '@/transport/test/harness'
 import { enrolled } from '@/transport/test/credential-harness'
@@ -75,7 +76,7 @@ test('CANT-303 · the store is seeded connecting, which draws no banner, and a h
   endSession()
 })
 
-test('CANT-303 · a refused connection shows the banner state on the first status after the failure', async () => {
+test('CANT-303, CANT-391 · a refused connection is retried quietly, then shows the banner state', async () => {
   /** A socket whose connect is refused: closes without ever opening. */
   class RefusedSocket extends DeadSocket {
     constructor() {
@@ -89,9 +90,13 @@ test('CANT-303 · a refused connection shows the banner state on the first statu
   const store = new MemoryCredentialStore(enrolled(Date.now()))
   const journal = new MemoryJournal()
   await startSession({ baseUrl: BASE, store, journal, WebSocket: RefusedSocket, fetch: unreachable, logger: quiet })
-  for (let i = 0; i < 50 && state.connection.state === 'connecting'; i++) await new Promise((r) => setTimeout(r, 10))
-  assert.equal(state.connection.state, 'reconnecting', 'the failure is reported, so the banner draws')
-  assert.equal(state.connection.attempt, 1)
+  // The first failure is not reported: the client is still repairing it.
+  await new Promise((r) => setTimeout(r, 100))
+  assert.ok(liveTransport()!.status().stats.dialErrors > 0, 'a dial has failed')
+  assert.equal(state.connection.state, 'connecting')
+  for (let i = 0; i < 1000 && state.connection.state === 'connecting'; i++) await new Promise((r) => setTimeout(r, 10))
+  assert.equal(state.connection.state, 'reconnecting', 'the retries failed too, so the banner draws')
+  assert.ok((state.connection.attempt ?? 0) > QUIET_RETRIES)
   endSession()
 })
 
