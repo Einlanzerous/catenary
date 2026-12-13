@@ -113,6 +113,10 @@ The directory must be **writable by `nobody`**, the image's user, and a director
 
 **What leaves the estate is a fixed wake.** Every send is `{"data":{"type":"wake"}}`, high priority, to one registration token: no message, conversation, sender or count. The app fetches what happened over `/sync`. The process needs outbound HTTPS to `oauth2.googleapis.com` and `fcm.googleapis.com`.
 
+**Who is woken.** Every live device of every member of the conversation except the author, leaving out a member who muted it. Wakes are best effort and are not retried: a lost one costs a late notification, never a message. This assumes the one server process the deployment has; two would each send.
+
+**The Android app needs `google-services.json`.** Put the `catenary-service` project's file (it names both `dev.dodson.catenary` and `dev.dodson.catenary.dev`) at `app/android/app/google-services.json` before building. It is not committed. A build without it runs normally with push off, which is what CI builds.
+
 **Checking it reaches a phone.** `docker exec catenary catenary push test <handle>` sends one wake to every device that person has registered and prints a line per device, without tokens. "accepted by FCM" is Google's answer; delivery shows on the phone under `adb shell dumpsys activity service com.google.android.gms/.gcm.GcmService`.
 
 ## Link previews

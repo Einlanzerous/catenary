@@ -198,6 +198,10 @@ type Config struct {
 	// no wakes and no outbound traffic to Google. It holds a private key: it
 	// comes from Signet, is validated by Load and is NEVER logged.
 	FCMServiceAccount string
+
+	// FCMEndpoint is where wakes are sent, empty meaning Google's. No variable
+	// sets it: a test or a rig points it at a fake.
+	FCMEndpoint string
 }
 
 // MinProvisionTokenBytes is the floor on CATENARY_PROVISION_TOKEN.

@@ -15,6 +15,7 @@ import 'package:record/record.dart';
 
 import 'app_store.dart';
 import 'attach.dart';
+import 'push.dart';
 import 'session.dart';
 import 'voice.dart';
 
@@ -151,11 +152,15 @@ final class DeviceVoiceRecorder implements VoiceRecorder {
 
 /// The store over this device's own seams: its support directory, its network
 /// and lifecycle signals, and `debugPrint` for the log. Not started.
-Future<AppStore> deviceStore() async =>
-    AppStore(
-      SessionSeams(directory: await supportDirectory(), lifecycle: FlutterLifecycle(), logger: const DebugLogger()),
-      systemClock,
-      wipeJournalFile,
-      devicePickImage,
-      DeviceVoiceRecorder(),
-    );
+Future<AppStore> deviceStore() async {
+  final store = AppStore(
+    SessionSeams(directory: await supportDirectory(), lifecycle: FlutterLifecycle(), logger: const DebugLogger()),
+    systemClock,
+    wipeJournalFile,
+    devicePickImage,
+    DeviceVoiceRecorder(),
+  );
+  final push = await DevicePush.init();
+  if (push != null) store.onSession = (session, seams) => unawaited(push.attach(session, seams));
+  return store;
+}

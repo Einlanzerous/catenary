@@ -110,3 +110,28 @@ func (s *Store) PushTargetsForHandle(ctx context.Context, handle string) ([]Push
 	}
 	return out, nil
 }
+
+// PushTokensForMessage lists who to wake for one new message (CANT-52): every
+// live device of every member except the author, leaving out a member who muted
+// the conversation and a deactivated account. An edit or a delete notifies on
+// the same channel and wakes nobody: there is nothing new to announce.
+func (s *Store) PushTokensForMessage(ctx context.Context, conversationID uuid.UUID, seq int64) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.token
+		  FROM messages m
+		  JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
+		       AND cm.user_id <> m.author_id AND NOT cm.muted
+		  JOIN users u ON u.id = cm.user_id AND u.deactivated_at IS NULL
+		  JOIN devices d ON d.user_id = u.id AND d.revoked_at IS NULL
+		  JOIN push_tokens p ON p.device_id = d.id
+		 WHERE m.conversation_id = $1 AND m.seq = $2 AND m.edited_at IS NULL AND NOT m.deleted`,
+		conversationID, seq)
+	if err != nil {
+		return nil, fmt.Errorf("store: push tokens for message: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("store: push tokens for message: collect: %w", err)
+	}
+	return out, nil
+}

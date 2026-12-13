@@ -6,12 +6,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -155,4 +158,82 @@ func enrollDevice(t *testing.T, h http.Handler, enrollmentToken, name string) wi
 		t.Fatalf("enroll response: %v", err)
 	}
 	return out
+}
+
+// CANT-52: a committed message wakes the other member's device and nobody
+// else's, through the real listener, with no socket open anywhere.
+func TestANewMessageWakesTheOtherMembersDevices(t *testing.T) {
+	fake, err := pushtest.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fake.Close)
+	ctx, pool, st, d := processFixtureWith(t, slog.New(slog.DiscardHandler), func(c *config.Config) {
+		c.FCMServiceAccount, c.FCMEndpoint = fake.Credential, fake.Server.URL
+	})
+	lctx, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = d.listener.Run(lctx) }()
+	go func() { defer wg.Done(); d.push.Run(lctx) }()
+	t.Cleanup(func() { stop(); wg.Wait() })
+
+	person := func(handle, name, token string, muted bool) uuid.UUID {
+		t.Helper()
+		id := mkUser(ctx, t, pool, handle, name)
+		issued, err := st.IssueEnrollmentToken(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev := enrollDevice(t, d.router, issued.Plaintext, "Phone")
+		code, body := do(t, d.router, pushRequest(t, http.MethodPut, string(dev.AccessToken), `{"token":"`+token+`"}`))
+		if code != http.StatusNoContent {
+			t.Fatalf("PUT /push-token = %d: %s", code, body)
+		}
+		return id
+	}
+	ada := person("ada", "Ada Lovelace", "ada-phone", false)
+	theo := person("theo", "Theo", "theo-phone", false)
+	mute := person("mute", "Mute", "muted-phone", true)
+	outsider := person("out", "Outsider", "outsider-phone", false)
+	room := mkGroup(ctx, t, pool, "Operations", ada, theo, mute)
+	other := mkGroup(ctx, t, pool, "Elsewhere", ada, outsider)
+	if _, err := pool.Exec(ctx, `UPDATE conversation_members SET muted = true WHERE user_id = $1`, mute); err != nil {
+		t.Fatal(err)
+	}
+
+	// The listener is up once a wake arrives; until then keep sending.
+	waitFor := func(token string, send func()) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			send()
+			for range 20 {
+				for _, s := range fake.Sends() {
+					if s.Token == token {
+						return
+					}
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no wake for %s: %d sends", token, len(fake.Sends()))
+			}
+		}
+	}
+	const text = "words that must not leave the estate"
+	waitFor("theo-phone", func() { send(ctx, t, st, room, ada, text) })
+	// A later wake elsewhere puts everything before it through the queue.
+	waitFor("outsider-phone", func() { send(ctx, t, st, other, ada, text) })
+
+	for _, s := range fake.Sends() {
+		if s.Token == "ada-phone" || s.Token == "muted-phone" {
+			t.Errorf("woke %s", s.Token)
+		}
+		for _, leak := range []string{text, "Operations", "Ada", room.String(), ada.String()} {
+			if strings.Contains(string(s.Body), leak) {
+				t.Errorf("a wake carries %q: %s", leak, s.Body)
+			}
+		}
+	}
 }

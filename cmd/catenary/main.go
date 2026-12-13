@@ -29,6 +29,7 @@ import (
 	"github.com/magos/catenary/internal/hub"
 	"github.com/magos/catenary/internal/media"
 	"github.com/magos/catenary/internal/provision"
+	"github.com/magos/catenary/internal/push"
 	"github.com/magos/catenary/internal/store"
 	"github.com/magos/catenary/internal/webui"
 	"github.com/magos/catenary/internal/wire"
@@ -259,6 +260,10 @@ type deps struct {
 	// the whole argument. Run and stopped exactly as `listener` is.
 	revocations *store.Listener[store.RevocationPayload]
 
+	// push sends the wakes for new messages (CANT-52), or nil when push is off.
+	// Fed by listener, run and stopped with it.
+	push *push.Dispatcher
+
 	// provision is CANT-131's provisioning surface, or NIL when the process was
 	// given no credential for it — which is the ordinary case and the safe one.
 	//
@@ -409,6 +414,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 	var handleFn func(context.Context, *api.Session, wire.ClientFrame)
 	var h *hub.Hub
 	var listener *store.Listener[store.NotifyPayload]
+	var pusher *push.Dispatcher
 	var revocations *store.Listener[store.RevocationPayload]
 	if st != nil {
 		syncFn = func(ctx context.Context, viewer uuid.UUID, after int64, limit int) (wire.SyncResponse, error) {
@@ -480,6 +486,27 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 			DSN: cfg.DatabaseURL, Channel: store.NotifyChannel, Logger: logger,
 			OnNotify: h.OnNotify, OnGap: h.OnGap,
 		}
+		// CANT-52: the same notification wakes the devices of whoever is not
+		// looking. A receipt is not a message and wakes nobody.
+		account, err := push.ParseAccount(cfg.FCMServiceAccount)
+		switch {
+		case cfg.FCMServiceAccount == "":
+		case err != nil:
+			// config.Load refuses this, so only a hand-built Config gets here.
+			logger.Error("push is off: the service account does not parse", "error", err)
+		default:
+			endpoint := push.DefaultBaseURL
+			if cfg.FCMEndpoint != "" {
+				endpoint = cfg.FCMEndpoint
+			}
+			pusher = push.NewDispatcher(st, push.NewSenderAt(account, endpoint, nil), logger)
+			listener.OnNotify = func(ctx context.Context, p store.NotifyPayload) {
+				h.OnNotify(ctx, p)
+				if !p.IsReceipt() {
+					pusher.Message(p.ConversationID, p.Seq)
+				}
+			}
+		}
 		// CANT-30. Its own connection, as every Listener has: LISTEN registers
 		// against a session, so two channels on one connection would share a
 		// reconnect and a gap between two consumers whose gaps mean different
@@ -539,6 +566,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 		store:       st,
 		hub:         h,
 		listener:    listener,
+		push:        pusher,
 		revocations: revocations,
 		provision:   provisionHandler,
 		web:         web,
@@ -878,6 +906,17 @@ func serve(ctx context.Context, d deps, ln, provisionLn net.Listener) error {
 	} else {
 		close(listenerDone)
 	}
+	// CANT-52's wakes, on the listener's context: what is still queued when the
+	// process stops is dropped, and the next launch syncs it.
+	pushDone := make(chan struct{})
+	if d.push != nil {
+		go func() {
+			defer close(pushDone)
+			d.push.Run(listenerCtx)
+		}()
+	} else {
+		close(pushDone)
+	}
 	// CANT-30's second listener, on the SAME context and the same terms. It
 	// must outlive the signal by the length of the drain for the same reason
 	// the first does, and more sharply: a revocation raised while sessions are
@@ -985,6 +1024,7 @@ func serve(ctx context.Context, d deps, ln, provisionLn net.Listener) error {
 	stopListener()
 	<-listenerDone
 	<-revocationsDone
+	<-pushDone
 	<-sweepDone
 
 	if srvErr != nil {
