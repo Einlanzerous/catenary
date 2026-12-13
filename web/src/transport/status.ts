@@ -144,6 +144,11 @@ function isFirstAttempt(status: TransportStatus): boolean {
   )
 }
 
+/** CANT-391: a lost connection is not reported while it is being repaired —
+ *  this many retries, and no longer than this, whichever runs out first. */
+export const QUIET_RETRIES = 3
+export const QUIET_MS = 10_000
+
 /**
  * What `ConnectionBanner` reads, from what the transport knows. Pure: `now`
  * and `online` (`navigator.onLine`) are passed in.
@@ -152,10 +157,15 @@ function isFirstAttempt(status: TransportStatus): boolean {
  * §6): an offline device that is also terminal is told it is terminal. Then
  * `offline` when the browser says so; then `live` or `resyncing` for a ready
  * session; `connecting` for the first attempt of a transport that has not yet
- * reported a failure or a session (CANT-303); and `reconnecting` for everything
- * between dials after that.
+ * reported a failure or a session (CANT-303); `connecting` too, which draws no
+ * banner, while a drop is still within its quiet retries (CANT-391); and
+ * `reconnecting` for everything after that. `downForMs` is how long no session
+ * has been ready, and absent reports at once.
  */
-export function connectionInfo(status: TransportStatus, env: { now: number; online?: boolean }): ConnectionInfo {
+export function connectionInfo(
+  status: TransportStatus,
+  env: { now: number; online?: boolean; downForMs?: number },
+): ConnectionInfo {
   const extra = {
     refreshHold: status.refreshHold,
     tokenRefused: status.tokenRefused,
@@ -187,7 +197,9 @@ export function connectionInfo(status: TransportStatus, env: { now: number; onli
       ...extra,
     }
   }
-  if (isFirstAttempt(status)) return { state: 'connecting', ...extra }
+  const quiet =
+    env.downForMs !== undefined && env.downForMs < QUIET_MS && status.attempt <= QUIET_RETRIES && !status.edgeAuth
+  if (quiet || isFirstAttempt(status)) return { state: 'connecting', ...extra }
   return {
     state: 'reconnecting',
     attempt: Math.max(1, status.attempt),

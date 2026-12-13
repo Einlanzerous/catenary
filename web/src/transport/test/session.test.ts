@@ -94,7 +94,11 @@ test('criterion 7 · the heartbeat: from ready, at the announced interval, match
   await flush()
   const s = r.net.last
   s.open()
-  await r.clock.advance(100_000)
+  // Frames keep the pre-ready silence deadline (CANT-391) off the socket.
+  for (let i = 0; i < 5; i++) {
+    await r.clock.advance(20_000)
+    s.frame({ type: 'ping', id: `before-${i}` })
+  }
   assert.equal(s.frames().filter((f) => f.type === 'ping').length, 0, 'no ping before ready')
 
   // An interval that is not the default, so nothing here can be a constant.

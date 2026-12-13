@@ -75,7 +75,10 @@ export const SUBPROTOCOL_V1 = 'catenary.v1'
 export const TOKEN_SUBPROTOCOL_PREFIX = 'catenary.token.'
 
 /** Go's `dialTimeout` and `syncTimeout`: a socket that has not opened, or a
- *  `/sync` that has not answered, in this long is a failed attempt. */
+ *  `/sync` that has not answered, in this long is a failed attempt. The first
+ *  also bounds the SILENCE between open and `ready` (CANT-391), which Go does
+ *  not: the heartbeat starts at `ready`, so nothing else ever gives up on a
+ *  socket that died in between, and no wake or RETRY NOW can replace it. */
 const DIAL_TIMEOUT_MS = 30_000
 const SYNC_TIMEOUT_MS = 30_000
 
@@ -662,14 +665,12 @@ class SocketTransport implements Transport {
       finish: resolve,
     }
     this.session = s
-    s.dialTimer = this.timers.setTimeout(() => {
-      if (!s.opened) this.abandon(s)
-    }, DIAL_TIMEOUT_MS)
+    this.deadline(s)
 
     ws.onopen = () => {
       if (s.ended) return
       s.opened = true
-      this.timers.clearTimeout(s.dialTimer)
+      this.deadline(s)
       // THE HELLO IS WRITTEN BEFORE THE SOCKET IS PUBLISHED. The server closes
       // a session whose first frame is not a hello with a bare 1008, and
       // `send` writes to whatever `conn` holds — so until the hello is on the
@@ -692,12 +693,26 @@ class SocketTransport implements Transport {
       this.notify()
     }
     ws.onmessage = (ev) => {
-      if (!s.ended) this.onMessage(s, ev.data)
+      if (s.ended) return
+      // Any frame before `ready` is the socket alive: a long replay is not cut.
+      if (!s.readied) this.deadline(s)
+      this.onMessage(s, ev.data)
     }
     ws.onclose = (ev) => this.endSession(s, ev.code)
     ws.onerror = () => {
       // A close always follows; that is where the session ends.
     }
+  }
+
+  /** (Re)starts the wait for the socket to open, then for the next frame,
+   *  until `ready` ends it. */
+  private deadline(s: Session): void {
+    this.timers.clearTimeout(s.dialTimer)
+    s.dialTimer = this.timers.setTimeout(() => {
+      if (s.readied) return
+      if (s.opened) this.log.warn('severing: the socket opened and the server never answered the hello')
+      this.abandon(s)
+    }, DIAL_TIMEOUT_MS)
   }
 
   /** Ends a session this client gave up on — a heartbeat sever, a dial
@@ -868,6 +883,7 @@ class SocketTransport implements Transport {
 
   private onReady(s: Session, r: ServerReady): void {
     s.readied = true
+    this.timers.clearTimeout(s.dialTimer)
     s.readyAt = this.now()
     s.intervalSec = r.heartbeatIntervalSec
     this.ready = true

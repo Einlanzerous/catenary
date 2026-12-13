@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Applied } from '../journal'
 import { EMPTY_PROJECTION, project, projectApplied } from '../project'
-import { connectionInfo, emptyStats, type TransportStatus } from '../status'
+import { connectionInfo, QUIET_MS, QUIET_RETRIES, emptyStats, type TransportStatus } from '../status'
 import { NOT_TERMINAL } from '../terminal'
 import { bootstrapPage, conversation, flush, message, messageFrame, page, ready, rig, user, uuid } from './harness'
 
@@ -141,4 +141,14 @@ test('CANT-303 · not yet connected is not lost, and a real outage is lost at on
   assert.equal(closed.state, 'reconnecting', 'a socket that closed before ready is a failure')
   assert.equal(connectionInfo(status({ attempt: 2, stats: { ...emptyStats(), dials: 2 } }), { now }).state, 'reconnecting')
   assert.equal(connectionInfo(status({}), { now, online: false }).state, 'offline', 'offline still wins')
+})
+
+test('CANT-391 · connectionInfo stays quiet through the first retries of a drop, and not past them or the bound', () => {
+  const now = 1_000_000
+  const dropped = status({ attempt: QUIET_RETRIES, nextDialAt: now + 1_000, stats: { ...emptyStats(), readys: 1 } })
+  assert.equal(connectionInfo(dropped, { now, downForMs: 2_000 }).state, 'connecting')
+  assert.equal(connectionInfo({ ...dropped, attempt: QUIET_RETRIES + 1 }, { now, downForMs: 2_000 }).state, 'reconnecting')
+  assert.equal(connectionInfo(dropped, { now, downForMs: QUIET_MS }).state, 'reconnecting', 'a hung dial counts no retries')
+  assert.equal(connectionInfo({ ...dropped, edgeAuth: true }, { now, downForMs: 0 }).state, 'reconnecting')
+  assert.equal(connectionInfo(dropped, { now, downForMs: 0, online: false }).state, 'offline')
 })
