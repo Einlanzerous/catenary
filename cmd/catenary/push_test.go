@@ -178,7 +178,7 @@ func TestANewMessageWakesTheOtherMembersDevices(t *testing.T) {
 	go func() { defer wg.Done(); d.push.Run(lctx) }()
 	t.Cleanup(func() { stop(); wg.Wait() })
 
-	person := func(handle, name, token string, muted bool) uuid.UUID {
+	person := func(handle, name, token string) uuid.UUID {
 		t.Helper()
 		id := mkUser(ctx, t, pool, handle, name)
 		issued, err := st.IssueEnrollmentToken(ctx, id)
@@ -192,10 +192,10 @@ func TestANewMessageWakesTheOtherMembersDevices(t *testing.T) {
 		}
 		return id
 	}
-	ada := person("ada", "Ada Lovelace", "ada-phone", false)
-	theo := person("theo", "Theo", "theo-phone", false)
-	mute := person("mute", "Mute", "muted-phone", true)
-	outsider := person("out", "Outsider", "outsider-phone", false)
+	ada := person("ada", "Ada Lovelace", "ada-phone")
+	theo := person("theo", "Theo", "theo-phone")
+	mute := person("mute", "Mute", "muted-phone")
+	outsider := person("out", "Outsider", "outsider-phone")
 	room := mkGroup(ctx, t, pool, "Operations", ada, theo, mute)
 	other := mkGroup(ctx, t, pool, "Elsewhere", ada, outsider)
 	if _, err := pool.Exec(ctx, `UPDATE conversation_members SET muted = true WHERE user_id = $1`, mute); err != nil {

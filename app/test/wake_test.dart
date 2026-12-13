@@ -20,12 +20,13 @@ const direct = '55555555-5555-4555-8555-555555555555';
 
 final class _Notifier implements Notifier {
   final shown = <Notice>[];
+  final cancelled = <String>[];
 
   @override
   Future<void> show(Notice notice) async => shown.add(notice);
 
   @override
-  Future<void> cancel(String conversationId) async {}
+  Future<void> cancel(String conversationId) async => cancelled.add(conversationId);
 }
 
 wire.Message message(int logSeq, {String conversation = room, String author = them}) => wire.Message(
@@ -146,6 +147,7 @@ void main() {
     ];
     await wake();
     expect(notifier.shown, isEmpty);
+    expect(notifier.cancelled, [direct], reason: 'a conversation read elsewhere has its notification taken down');
   });
 
   test('what the app had on screen when it was left is not announced by the next wake', () async {

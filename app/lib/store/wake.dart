@@ -12,6 +12,7 @@
 // NO FLUTTER. The notification is a seam, so this runs in a plain test.
 
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:catenary_client/catenary_client.dart';
@@ -70,7 +71,9 @@ WakeMarks? readWakeMarks(String directory, String userId) {
 void writeWakeMarks(String directory, String userId, WakeMarks marks) {
   try {
     final target = File('$directory/$wakeMarksFileName');
-    final tmp = File('${target.path}.tmp')..writeAsStringSync('$userId ${marks.notified} ${marks.seen}\n', flush: true);
+    // A name per writer: the UI isolate and a wake's both write this file, and
+    // sharing one staging file would lose whichever renamed second.
+    final tmp = File('${target.path}.${Isolate.current.hashCode}.tmp')..writeAsStringSync('$userId ${marks.notified} ${marks.seen}\n', flush: true);
     tmp.renameSync(target.path);
   } on FileSystemException {
     // At worst one notification is repeated.
@@ -147,6 +150,10 @@ Future<void> runWake({
     );
 
     final after = journal.snapshot();
+    // Read on another device since it was announced: take it down.
+    for (final c in after.conversations) {
+      if (c.firstUnreadSeq == null) await notifier.cancel(c.id);
+    }
     for (final notice in noticesFor(
       conversations: after.conversations,
       messages: after.messages,
