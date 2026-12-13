@@ -197,4 +197,43 @@ void main() {
       await end(tester, store);
     });
   });
+
+  group('a tapped notification (CANT-53)', () {
+    testWidgets('opens its conversation over whatever was open, and the thread is then the remembered one', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(enroll);
+      final store = AppStore(seams());
+      final opened = <String>[];
+      store.onOpened = opened.add;
+      expect(await tester.runAsync(store.start), isTrue);
+      await tester.pumpWidget(CatenaryApp(store: store));
+
+      store.requestOpen(room);
+      await settle(tester);
+      store.requestOpen(direct);
+      await settle(tester);
+
+      expect(find.byType(ThreadScreen), findsOneWidget);
+      expect(tester.widget<ThreadScreen>(find.byType(ThreadScreen)).conversation.id, direct);
+      expect(opened, [room, direct]);
+      expect(File('${dir.path}/$openConversationFileName').readAsStringSync(), contains(direct));
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() async => store.dispose());
+    });
+
+    test('on a cold start it outranks what was open last time, and an unknown one waits', () async {
+      await enroll();
+      writeOpenConversation(dir.path, me, direct);
+      final store = AppStore(seams());
+      addTearDown(store.dispose);
+      store.requestOpen(room);
+      expect(await store.start(), isTrue);
+      expect(store.takeRestore(), room);
+      store.requestOpen('cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+      expect(store.takeRequested(), isNull);
+    });
+  });
+
 }

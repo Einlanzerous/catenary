@@ -408,6 +408,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 	// CANT-51: push is off unless a service account is configured.
 	var setPushTokenFn func(context.Context, uuid.UUID, uuid.UUID, string) (bool, error)
 	var clearPushTokenFn func(context.Context, uuid.UUID, uuid.UUID) error
+	var setMutedFn func(context.Context, uuid.UUID, uuid.UUID, bool) error
 	var findOrCreateSelfFn func(context.Context, uuid.UUID) (store.ConversationRow, error)
 	var maxFrameBytes int64
 	var attachFn func(*api.Session) func()
@@ -449,6 +450,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 		createGroupFn = st.CreateGroup
 
 		findOrCreateSelfFn = st.FindOrCreateSelf
+		setMutedFn = st.SetMuted
 		if cfg.FCMServiceAccount != "" {
 			setPushTokenFn = st.SetPushToken
 			clearPushTokenFn = st.ClearPushToken
@@ -582,6 +584,7 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 			RevokeOwnDevice:    revokeOwnDeviceFn,
 			RevokeOtherDevices: revokeOtherDevicesFn,
 			SetPushToken:       setPushTokenFn,
+			SetMuted:           setMutedFn,
 			ClearPushToken:     clearPushTokenFn,
 			UpdateOwnDevice:    updateOwnDeviceFn,
 			Version:            buildVersion(),

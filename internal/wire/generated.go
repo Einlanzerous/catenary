@@ -3764,6 +3764,38 @@ func (v *DeviceRevokeOthersResponse) decode(b []byte, p string, side decodeSide)
 	return nil
 }
 
+// PUT /conversations/{id}/mute (CANT-53). Sets whether the CALLER is notified about
+// this conversation: a muted member is not sent a push wake, and reads
+// Conversation.muted on every device from its next /sync. It changes nothing for any
+// other member, and nothing about what they are sent or may read.
+type ConversationMuteRequest struct {
+	Muted bool `json:"muted"`
+}
+
+// UnmarshalJSON decodes and VALIDATES a ConversationMuteRequest: required fields must be
+// present, and every constrained value is checked against the schema.
+func (v *ConversationMuteRequest) UnmarshalJSON(b []byte) error {
+	return v.decode(b, "ConversationMuteRequest", sideServer)
+}
+
+// decode carries the JSON path, so a nested failure names the field it came
+// from rather than the outermost type, and the decode side (CANT-177).
+func (v *ConversationMuteRequest) decode(b []byte, p string, side decodeSide) error {
+	var s struct {
+		Muted *bool `json:"muted"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return decodeErr(p, err)
+	}
+	var out ConversationMuteRequest
+	if s.Muted == nil {
+		return badf(p+".muted", "required field is missing")
+	}
+	out.Muted = *s.Muted
+	*v = out
+	return nil
+}
+
 // `PUT /push-token` — the calling device registers, or replaces, the token a wake is
 // sent to. The device is identified by its credential, never by the request, so one
 // device cannot set another's. Sent on every launch and whenever the platform rotates
@@ -4551,6 +4583,12 @@ func decodeNamed(name string, b []byte, side decodeSide) (any, error) {
 	case "DeviceRevokeOthersResponse":
 		var v DeviceRevokeOthersResponse
 		if err := v.decode(b, "DeviceRevokeOthersResponse", side); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "ConversationMuteRequest":
+		var v ConversationMuteRequest
+		if err := v.decode(b, "ConversationMuteRequest", side); err != nil {
 			return nil, err
 		}
 		return v, nil

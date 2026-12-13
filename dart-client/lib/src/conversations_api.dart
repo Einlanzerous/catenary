@@ -101,6 +101,16 @@ final class ConversationsApi {
         (status, json) => status == 200 || status == 201 ? Started(Conversation.fromJson(json), created: status == 201) : null,
       );
 
+  /// `PUT /conversations/{id}/mute` (CANT-53): whether this account is
+  /// notified about [conversationId]. [Started] carries [muted] back; the
+  /// conversation itself reads it from the next `/sync`.
+  Future<StartResult<bool>> setMuted(String conversationId, bool muted) => _call(
+        'PUT',
+        '/conversations/${Uri.encodeComponent(conversationId)}/mute',
+        ConversationMuteRequest(muted: muted).toJson(),
+        (status, _) => status == 204 ? Started(muted, created: false) : null,
+      );
+
   Future<StartResult<T>> _call<T>(
     String method,
     String path,

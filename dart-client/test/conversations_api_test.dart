@@ -36,6 +36,16 @@ final class _Server {
 }
 
 void main() {
+  test('setMuted PUTs the generated body; a 204 is done and a 403 is a refusal', () async {
+    final server = _Server((_, n) => n == 1 ? const HttpAnswer(204, '') : const HttpAnswer(403, '{"code":"not_a_member"}'));
+    final done = await server.api().setMuted(_room, true) as Started<bool>;
+    final x = server.requests.single;
+    expect((x.method, x.url.toString()), ('PUT', 'https://catenary.test/conversations/$_room/mute'));
+    expect(jsonDecode(x.body!), {'muted': true});
+    expect(done.value, isTrue);
+    expect((await server.api().setMuted(_room, false) as StartRefused<bool>).code, 'not_a_member');
+  });
+
   test('the roster is GET /users with the bearer token, decoded by the generated type', () async {
     final server = _Server((_, _) => HttpAnswer(
           200,

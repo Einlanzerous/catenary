@@ -1509,6 +1509,22 @@
       }
     },
     {
+      "name": "conversation_mute_request",
+      "kind": "ConversationMuteRequest",
+      "expect": "roundtrip",
+      "why": "CANT-53. false is a value and not an absence: unmuting must survive every encoder.",
+      "json": {
+        "muted": false
+      }
+    },
+    {
+      "name": "reject_conversation_mute_request_without_muted",
+      "kind": "ConversationMuteRequest",
+      "expect": "reject",
+      "why": "CANT-53. An empty body says neither mute nor unmute, and must not be read as unmute.",
+      "json": {}
+    },
+    {
       "name": "device_revoke_others_response",
       "kind": "DeviceRevokeOthersResponse",
       "expect": "roundtrip",

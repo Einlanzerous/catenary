@@ -1259,6 +1259,14 @@
       },
       "description": "`POST /devices/revoke-others` — sign out everywhere else. The calling device is identified by its credential, never by the request, so a body is neither needed nor read. The count is informational: a client renders its device list from a fresh `GET /devices`, never from this number, because a device may have enrolled or been revoked between the call and the read."
     },
+    "ConversationMuteRequest": {
+      "type": "object",
+      "description": "PUT /conversations/{id}/mute (CANT-53). Sets whether the CALLER is notified about this conversation: a muted member is not sent a push wake, and reads Conversation.muted on every device from its next /sync. It changes nothing for any other member, and nothing about what they are sent or may read.",
+      "required": ["muted"],
+      "properties": {
+        "muted": { "type": "boolean" }
+      }
+    },
     "PushTokenRequest": {
       "type": "object",
       "additionalProperties": false,

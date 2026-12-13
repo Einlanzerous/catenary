@@ -11,6 +11,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'app_store.dart';
 import 'platform.dart';
 import 'session.dart';
 import 'wake.dart';
@@ -23,10 +24,26 @@ final class LocalNotifier implements Notifier {
 
   final FlutterLocalNotificationsPlugin _plugin;
 
-  static Future<LocalNotifier> open() async {
+  /// [onTap] is given the conversation of a notification tapped while this
+  /// isolate is running. Only the UI isolate passes one.
+  static Future<LocalNotifier> open({void Function(String conversationId)? onTap}) async {
     final plugin = FlutterLocalNotificationsPlugin();
-    await plugin.initialize(settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+    await plugin.initialize(
+      settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+      onDidReceiveNotificationResponse: onTap == null
+          ? null
+          : (r) {
+              final id = r.payload;
+              if (id != null) onTap(id);
+            },
+    );
     return LocalNotifier._(plugin);
+  }
+
+  /// The conversation whose notification started the app, or null.
+  Future<String?> launchedFrom() async {
+    final launch = await _plugin.getNotificationAppLaunchDetails();
+    return (launch?.didNotificationLaunchApp ?? false) ? launch!.notificationResponse?.payload : null;
   }
 
   Future<bool> requestPermission() async =>
@@ -78,20 +95,31 @@ Future<void> catenaryWake(RemoteMessage message) {
 /// Keeps the server told where to wake the signed-in device, and marks what
 /// has been seen when the app leaves the foreground.
 final class DevicePush {
+  DevicePush._(this._notifier);
+
+  // ONE per UI isolate: initializing the plugin again would drop the tap
+  // callback.
+  final LocalNotifier _notifier;
   StreamSubscription<String>? _tokens;
   void Function()? _lifecycle;
 
   /// Null where there is no push: not Android, or no Firebase configuration
   /// in this build.
-  static Future<DevicePush?> init() async {
+  static Future<DevicePush?> init(AppStore store) async {
     if (!Platform.isAndroid) return null;
     try {
       await Firebase.initializeApp();
       FirebaseMessaging.onBackgroundMessage(catenaryWake);
+      final notifier = await LocalNotifier.open(onTap: store.requestOpen);
+      final launched = await notifier.launchedFrom();
+      if (launched != null) store.requestOpen(launched);
+      store.onOpened = (id) => unawaited(notifier.cancel(id));
+      final push = DevicePush._(notifier);
+      store.onSession = (session, seams) => unawaited(push.attach(session, seams));
+      return push;
     } on Object {
       return null;
     }
-    return DevicePush();
   }
 
   /// Called for each session that starts. The previous one is let go first.
@@ -108,7 +136,7 @@ final class DevicePush {
       final token = await messaging.getToken();
       if (token == null) return;
       // Permission is asked for only where the server would send a wake.
-      if (await session.push.register(token) == PushRegistered.done) await (await LocalNotifier.open()).requestPermission();
+      if (await session.push.register(token) == PushRegistered.done) await _notifier.requestPermission();
     } on Object catch (e) {
       // No Play services, or offline. The next launch registers.
       const DebugLogger().warn('push registration failed', {'error': '${e.runtimeType}'});

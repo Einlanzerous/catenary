@@ -55,7 +55,7 @@ test('today\'s schema classifies exactly as the CANT-74 plan says', () => {
   assert.deepEqual(c.serverRoots,
     ['ServerFrame', 'SyncResponse', 'EnrollResponse', 'RefreshResponse', 'DeviceListResponse', 'DeviceRevokeOthersResponse', 'RosterResponse', 'LinkPreviewResponse'])
   assert.deepEqual(c.clientRoots,
-    ['ClientFrame', 'EnrollRequest', 'RefreshRequest', 'MessageSendRequest', 'DirectConversationRequest', 'CreateGroupRequest', 'LinkPreviewRequest', 'DevicePatchRequest', 'PushTokenRequest'])
+    ['ClientFrame', 'EnrollRequest', 'RefreshRequest', 'MessageSendRequest', 'DirectConversationRequest', 'CreateGroupRequest', 'LinkPreviewRequest', 'DevicePatchRequest', 'PushTokenRequest', 'ConversationMuteRequest'])
   // Every unreferenced $defs entry is a root, and every root is unreferenced.
   assert.deepEqual([...c.unreferenced].sort(), [...c.serverRoots, ...c.clientRoots].sort())
   assert.deepEqual([...c.clientOpen].sort(),

@@ -133,6 +133,10 @@ type Deps struct {
 	SetPushToken   func(ctx context.Context, viewer, device uuid.UUID, token string) (bool, error)
 	ClearPushToken func(ctx context.Context, viewer, device uuid.UUID) error
 
+	// SetMuted serves PUT /conversations/{id}/mute (CANT-53) — store.SetMuted,
+	// for the calling account only.
+	SetMuted func(ctx context.Context, conversation, viewer uuid.UUID, muted bool) error
+
 	// The socket. Authenticate, Hello and Send together register GET /ws; if
 	// any is nil the route does not exist — the same safe absence as CallerID,
 	// for the same reason. CANT-22.
@@ -386,6 +390,10 @@ func NewRouter(d Deps) http.Handler {
 	if d.SetPushToken != nil && d.ClearPushToken != nil && d.Caller != nil {
 		mux.HandleFunc("PUT /push-token", setPushTokenHandler(d))
 		mux.HandleFunc("DELETE /push-token", clearPushTokenHandler(d))
+	}
+
+	if d.SetMuted != nil && d.Caller != nil {
+		mux.HandleFunc("PUT /conversations/{id}/mute", muteHandler(d))
 	}
 
 	// CANT-75. Both need a full Caller (device or bot), and the send route
