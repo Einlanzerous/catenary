@@ -868,7 +868,7 @@ type col struct {
 // its own literal. A migration that adds a table then reads as three unrelated
 // failures, one of which (the concurrency one) looks like a regression in
 // something it has nothing to do with.
-const plannedTableCount = 11
+const plannedTableCount = 12
 
 func TestSchemaMatchesThePlanColumnForColumn(t *testing.T) {
 	ctx, pool := freshDB(t)
@@ -980,6 +980,12 @@ func TestSchemaMatchesThePlanColumnForColumn(t *testing.T) {
 			{"link_description", "text", true},
 			{"link_site_name", "text", true},
 			{"link_final_host", "text", true},
+		},
+		// 0017, CANT-51.
+		"push_tokens": {
+			{"device_id", "uuid", false},
+			{"token", "text", false},
+			{"updated_at", "timestamp with time zone", false},
 		},
 		"log_counter": {
 			{"id", "integer", false},
@@ -1137,6 +1143,10 @@ func TestEveryForeignKeyNamesItsOnDelete(t *testing.T) {
 		// CANT-309: an account with uploads cannot be deleted from under the
 		// handles that name it, the same rule 0007 states for credentials.
 		"uploads.uploader -> users": "RESTRICT",
+
+		// CANT-51: a registration is nothing without its device, and holds
+		// nothing anybody authored.
+		"push_tokens.device_id -> devices": "CASCADE",
 	}
 
 	rows, err := pool.Query(ctx, `

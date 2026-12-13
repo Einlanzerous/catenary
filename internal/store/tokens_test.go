@@ -143,6 +143,7 @@ func TestNoTokenColumnHoldsPlaintext(t *testing.T) {
 		{"access_tokens", "token", "text"},
 		{"refresh_tokens", "secret", "text"},
 		{"enrollment_tokens", "token_hash", "text"},
+		{"access_tokens", "push_token", "text"}, // the exception is one column of one table
 	} {
 		if plaintextCredentialOffence(planted.table, planted.column, planted.dataType) == "" {
 			t.Errorf("a planted %s.%s %s did not trip the guard — it reads nothing",
@@ -161,6 +162,13 @@ func plaintextCredentialOffence(table, column, dataType string) string {
 	credentialish := strings.Contains(lower, "token") || strings.Contains(lower, "secret") ||
 		strings.Contains(lower, "password") || strings.Contains(lower, "credential")
 	if !credentialish {
+		return ""
+	}
+	// ONE NAMED EXCEPTION (CANT-51). A push registration token is Google's
+	// address for one install, not a credential to this service: it opens
+	// nothing here, only the holder of the FCM service account can send to it,
+	// and it has to be read back to send, so it cannot be a hash.
+	if table == "push_tokens" && lower == "token" {
 		return ""
 	}
 	if !strings.HasSuffix(lower, "_hash") {

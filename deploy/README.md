@@ -107,6 +107,14 @@ One without the other **refuses to boot**, with a message naming the missing var
 
 The directory must be **writable by `nobody`**, the image's user, and a directory that is not refuses to boot naming the variable rather than failing at the first upload. `tmp/` is emptied at every boot. **Media is not in Postgres, so it is not in a database backup**: the volume is a `construct-backup` source, taken **after** the database so a restored message never points at a blob the media snapshot lacks (CANT-47 section 6). The `construct-server` change is **SERV-244**; this file holds the decision, not a compose fragment.
 
+## Push
+
+**Off until `CATENARY_FCM_SERVICE_ACCOUNT` is set.** Unset, there is no `/push-token` route, no wake is sent and nothing is said to Google. Set, it is the Firebase service-account key of the `catenary-service` project (CANT-72), as the console issues it, base64-encoded. It is a secret: a person puts it in Signet and `construct-server` passes it to the `catenary` service, the same rule `CATENARY_DB_PASSWORD` follows. A value that does not parse refuses to boot, and the refusal never quotes it.
+
+**What leaves the estate is a fixed wake.** Every send is `{"data":{"type":"wake"}}`, high priority, to one registration token: no message, conversation, sender or count. The app fetches what happened over `/sync`. The process needs outbound HTTPS to `oauth2.googleapis.com` and `fcm.googleapis.com`.
+
+**Checking it reaches a phone.** `docker exec catenary catenary push test <handle>` sends one wake to every device that person has registered and prints a line per device, without tokens. "accepted by FCM" is Google's answer; delivery shows on the phone under `adb shell dumpsys activity service com.google.android.gms/.gcm.GcmService`.
+
 ## Link previews
 
 **Off by default; production turns it on, by a decision rather than a toggle.** `POST /link-previews` (CANT-308) makes the server fetch the page behind a URL a member is composing and return a card for it. That is the one place this process opens a socket to an address somebody else chose, from inside the estate's network, so the route does not exist unless `CATENARY_LINK_PREVIEWS` is set: with it unset the router answers its own `404`, no fetcher is built and no outbound traffic is possible. A client treats that `404` as "previews unavailable". Production sets it (SERV-379), derived in construct-server from the same `CATENARY_MEDIA_URL_KEYS` presence as `CATENARY_MEDIA_DIR`, so a vault miss turns previews off along with uploads instead of failing boot. What that decision rests on is under **What was decided before enabling** below.

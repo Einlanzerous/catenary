@@ -86,6 +86,8 @@ func run(args []string) error {
 		return runBot(args[1:])
 	case "user":
 		return runUser(args[1:])
+	case "push":
+		return runPush(args[1:])
 	case "-h", "--help", "help":
 		usage()
 		return nil
@@ -116,6 +118,8 @@ usage:
   catenary bot revoke <handle>         revoke every live token a bot holds
 
   catenary user set-email <handle> <email>  give an existing email-less person an email
+
+  catenary push test <handle>          send a wake to every device a person registered
 
 Migrations are embedded and applied automatically on serve. The subcommand
 exists for the cases where that is the wrong moment: a rollback, and looking.
@@ -168,6 +172,10 @@ there is no second listener and no such route anywhere in the process.
                             Signet. It can obtain an enrollment token for any
                             person in the service, which is a device enrolled as
                             them, so it is the most powerful credential here.
+
+Push (CANT-51) is off unless this is set:
+  CATENARY_FCM_SERVICE_ACCOUNT  the Firebase service-account JSON, base64. A secret, from Signet.
+                                Set: PUT/DELETE /push-token exist and wakes are sent.
 `, store.MaxAttachmentsCeiling, config.MinProvisionTokenBytes)
 }
 
@@ -392,6 +400,9 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 	var createGroupFn func(context.Context, uuid.UUID, string, []string, *uuid.UUID) (store.ConversationRow, bool, error)
 	var rosterFn func(context.Context, uuid.UUID) ([]store.RosterRow, error)
 
+	// CANT-51: push is off unless a service account is configured.
+	var setPushTokenFn func(context.Context, uuid.UUID, uuid.UUID, string) (bool, error)
+	var clearPushTokenFn func(context.Context, uuid.UUID, uuid.UUID) error
 	var findOrCreateSelfFn func(context.Context, uuid.UUID) (store.ConversationRow, error)
 	var maxFrameBytes int64
 	var attachFn func(*api.Session) func()
@@ -432,6 +443,11 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 		createGroupFn = st.CreateGroup
 
 		findOrCreateSelfFn = st.FindOrCreateSelf
+		if cfg.FCMServiceAccount != "" {
+			setPushTokenFn = st.SetPushToken
+			clearPushTokenFn = st.ClearPushToken
+			logger.Info("push enabled")
+		}
 		// The frame bound follows the message bound, MULTIPLICATIVELY. The
 		// store bounds the UTF-8 bytes of `text`; the socket sees that text
 		// JSON-encoded, and encoding is not free: a control character
@@ -537,6 +553,8 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 			Devices:            devicesFn,
 			RevokeOwnDevice:    revokeOwnDeviceFn,
 			RevokeOtherDevices: revokeOtherDevicesFn,
+			SetPushToken:       setPushTokenFn,
+			ClearPushToken:     clearPushTokenFn,
 			UpdateOwnDevice:    updateOwnDeviceFn,
 			Version:            buildVersion(),
 			Commit:             commit,
