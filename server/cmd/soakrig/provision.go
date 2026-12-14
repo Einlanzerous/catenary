@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -141,6 +142,11 @@ func mintAndRedeem(ctx context.Context, st *store.Store, baseURL string, headers
 // isUniqueViolation on the returned error rather than a second query racing
 // this insert.
 func insertUser(ctx context.Context, pool *pgxpool.Pool, id uuid.UUID, handle, displayName string) error {
+	// The store's own rule (store.ErrInvalidHandle, CANT-413), restated because
+	// this insert does not go through the store.
+	if strings.HasPrefix(strings.TrimSpace(handle), "-") {
+		return fmt.Errorf("handle %q cannot start with \"-\"", handle)
+	}
 	_, err := pool.Exec(ctx,
 		`INSERT INTO users (id, handle, display_name) VALUES ($1, $2, $3)`,
 		id, handle, displayName)

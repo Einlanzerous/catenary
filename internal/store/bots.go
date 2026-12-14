@@ -42,6 +42,15 @@ func trimHandle(h string) string { return strings.TrimSpace(h) }
 // their handle.
 var ErrHandleTaken = errors.New("store: handle already taken")
 
+// ErrInvalidHandle means the handle starts with a "-". Every handle is typed
+// back as a command-line argument, where that reads as a flag, and the one
+// account created that way was a `--help` typed for the usage text (CANT-413).
+//
+// Refused on CREATION only: BotByHandle does not check it, so a row that
+// predates the rule is still a row it can name. No CHECK constraint, because
+// that row exists and a migration that fails to apply is a crash loop.
+var ErrInvalidHandle = errors.New(`store: a handle cannot start with "-"`)
+
 // ErrNoSuchBot means no `users` row with that handle is a bot — it does not
 // exist, or it is a person. One answer for both, because the difference cannot
 // change what the operator does next: neither is a bot they can revoke.
@@ -80,6 +89,9 @@ func (s *Store) CreateBot(ctx context.Context, handle, displayName string) (uuid
 	handle = trimHandle(handle)
 	if handle == "" {
 		return uuid.Nil, errors.New("store: create bot: a handle is required")
+	}
+	if strings.HasPrefix(handle, "-") {
+		return uuid.Nil, ErrInvalidHandle
 	}
 	if displayName = strings.TrimSpace(displayName); displayName == "" {
 		// A display name is NOT NULL and is what renders beside the bot's

@@ -77,6 +77,25 @@ func TestCreateBotRefusesATakenHandleAndLeavesThatAccountAlone(t *testing.T) {
 	}
 }
 
+// CANT-413: a handle is typed back as a command-line argument, so one that
+// starts with "-" reads as a flag.
+func TestCreateBotRefusesAHandleThatStartsWithADash(t *testing.T) {
+	ctx, pool := freshDB(t)
+	st := New(pool, DefaultLimits(), discardLogger())
+
+	for _, h := range []string{"--help", "-h", "-argosy", "  --help"} {
+		if _, err := st.CreateBot(ctx, h, "Argosy"); !errors.Is(err, ErrInvalidHandle) {
+			t.Errorf("CreateBot(%q) = %v, want ErrInvalidHandle", h, err)
+		}
+	}
+	if n := countRows(ctx, t, pool, `SELECT count(*) FROM users`); n != 0 {
+		t.Errorf("%d rows written by refused creates", n)
+	}
+	if _, err := st.CreateBot(ctx, "sre-agent", ""); err != nil {
+		t.Errorf("a dash inside a handle was refused: %v", err)
+	}
+}
+
 func TestBotByHandleFindsBotsAndNotPeople(t *testing.T) {
 	ctx, pool := freshDB(t)
 	st := New(pool, DefaultLimits(), discardLogger())
