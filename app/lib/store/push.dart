@@ -81,7 +81,8 @@ Future<void> _last = Future.value();
 Future<void>? _draining;
 
 /// What Android runs for a wake while the app is not in the foreground, in an
-/// isolate of its own that shares nothing with the UI's.
+/// isolate of its own that shares nothing with the UI's. Should it run with
+/// the app open all the same, both halves stand aside (CANT-412).
 @pragma('vm:entry-point')
 Future<void> catenaryWake(RemoteMessage message) {
   if (message.data['type'] != 'wake') return Future.value();
@@ -125,6 +126,11 @@ final class DevicePush {
       store.onOpened = (id) => unawaited(notifier.cancel(id));
       final push = DevicePush._(notifier);
       store.onSession = (session, seams) => unawaited(push.attach(session, seams));
+      // A wake with the app open comes here and not to [catenaryWake]: no
+      // notification, the app fetches (CANT-412).
+      FirebaseMessaging.onMessage.listen((m) {
+        if (m.data['type'] == 'wake') store.catchUp();
+      });
       return push;
     } on Object {
       return null;

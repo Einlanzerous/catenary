@@ -133,7 +133,10 @@ void main() {
     await drainOutbox(directory: dir.path, fetch: server.fetch, connect: server.connect, deadline: deadline, poll: const Duration(milliseconds: 20));
   }
 
-  AppStore app() => AppStore(SessionSeams(directory: dir.path, lifecycle: ManualLifecycle(), fetch: server.fetch, connect: server.connect));
+  /// The app over the same files: on screen, or a process still alive behind
+  /// another one.
+  AppStore app({bool onScreen = true, Lifecycle? lifecycle}) => AppStore(SessionSeams(
+      directory: dir.path, lifecycle: lifecycle ?? ManualLifecycle(), fetch: server.fetch, connect: server.connect, onScreen: () => onScreen));
 
   /// Stores entries as an app with no connection would, and closes the file.
   Future<List<String>> queue(List<String> texts) async {
@@ -194,13 +197,14 @@ void main() {
     }
   }
 
-  // The answer is held back until both are connected and have had time to
-  // send, so the entry is pending and unacked for both at once.
+  // The app is off screen, so the wake does not stand aside. The answer is
+  // held back until both are connected and have had time to send, so the
+  // entry is pending and unacked for both at once.
   for (final appFirst in [true, false]) {
     test('the app and a wake running together send it once (${appFirst ? 'app' : 'wake'} first)', () async {
       final ids = await queue(['once']);
       server.held = Completer();
-      final store = app();
+      final store = app(onScreen: false);
       addTearDown(store.dispose);
       final Future<void> woke;
       if (appFirst) {
@@ -223,6 +227,48 @@ void main() {
       expect(await queued(), isEmpty);
     });
   }
+
+  test('with the app open a wake neither syncs nor opens a socket, and the app sends', () async {
+    final ids = await queue(['mine']);
+    server.held = Completer();
+    final store = app();
+    addTearDown(store.dispose);
+    await store.start();
+    await until(() => server.sent.isNotEmpty);
+    var asked = 0;
+    Future<HttpAnswer> counted(HttpExchange req) {
+      asked++;
+      return server.fetch(req);
+    }
+
+    await runWake(directory: dir.path, notifier: _Notifier(), fetch: counted);
+    await drainOutbox(directory: dir.path, fetch: counted, connect: server.connect);
+    expect(asked, 0);
+    expect(server.dials, 1, reason: "the app's own");
+    server.held!.complete();
+    await until(() => store.conversations.isNotEmpty);
+    await pumpEventQueue();
+    expect([for (final s in server.sent) s.clientId], ids);
+  });
+
+  test('an app opened while a wake is sending is left the rest, under the same client_id', () async {
+    final ids = await queue(['handover']);
+    server.held = Completer();
+    final woke = wake();
+    await until(() => server.sent.isNotEmpty);
+    final lifecycle = ManualLifecycle();
+    final store = app(lifecycle: lifecycle);
+    addTearDown(store.dispose);
+    await store.start();
+    // The wake lets go well inside its deadline, with the answer still out.
+    await woke.timeout(const Duration(seconds: 3));
+    await until(() => server.sent.length == 2);
+    expect([for (final s in server.sent) s.clientId], [ids.single, ids.single]);
+    server.held!.complete();
+    await until(() => store.conversations.isNotEmpty && store.conversations.single.messages.length == 1);
+    await pumpEventQueue();
+    expect(server.stored, hasLength(1));
+  });
 
   test('a send the wake did not finish stays queued, and goes again under the same client_id', () async {
     final ids = await queue(['slow']);
