@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.2](https://github.com/Einlanzerous/catenary/compare/v0.29.1...v0.29.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **web:** CANT-414 — drop the name and unread total from the rail header ([#319](https://github.com/Einlanzerous/catenary/issues/319)) ([43a5a1d](https://github.com/Einlanzerous/catenary/commit/43a5a1d36aa7a4e34a1e6259b3fb208f6ccdd3ba))
+
 ## [0.29.1](https://github.com/Einlanzerous/catenary/compare/v0.29.0...v0.29.1) (2026-12-14)
 
 
