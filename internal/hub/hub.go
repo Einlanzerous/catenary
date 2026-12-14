@@ -14,6 +14,10 @@
 // the client reconnects and catches up. The process stopping is the only
 // exception, and it is not a branch of delivery at all.
 //
+// A NEW SESSION PROBES ITS DEVICE'S OTHER SESSIONS (CANT-374). See probe.go:
+// it is the one other path that closes a session, and it ends the same way the
+// rule above requires, with the session out of the index and closed.
+//
 // THE HUB HOLDS NO CURSOR AND DEDUPES NOTHING. A CANT-92 re-emission is a
 // `message` frame with an old log_seq and it goes through like any other.
 //
@@ -154,6 +158,15 @@ const (
 // reconnecting forever". A client MUST NOT treat this as a transient drop.
 const StatusRevoked websocket.StatusCode = 4001
 
+// StatusSuperseded is CANT-374's severance code: a newer session of the same
+// device attached, this one was pinged, and it did not answer. 4002 is the
+// door's hello timeout, so this is the next private-use number.
+//
+// RECONNECT WITH BACKOFF, the opposite bucket to 4001. No client lists it,
+// and each one's close table reconnects on a code it does not list, which is
+// what a peer that was alive but too slow to answer needs.
+const StatusSuperseded websocket.StatusCode = 4003
+
 // Conn is what the hub needs of a session. api.Session satisfies it through a
 // wrapper at the composition root (its UserID and DeviceID are exported
 // FIELDS, and Go refuses a method of the same name on the same type). An
@@ -256,6 +269,10 @@ type session struct {
 	// is gone; anything still queued has nowhere to go, and the read loop's
 	// detach is on its way.
 	dead bool
+	// attachedAt and probe are CANT-374's, both under Hub.mu (probe.go).
+	// probe is non-nil while a ping of the server's own is unanswered.
+	attachedAt time.Time
+	probe      *probe
 }
 
 // New builds a hub. mediaURL is required, as wireview.Viewer.MediaURL is:
@@ -292,7 +309,7 @@ func (h *Hub) Attached() int {
 // once and never indexed: it must not sit attached to a hub that will never
 // deliver to it.
 func (h *Hub) Attach(c Conn) (detach func()) {
-	s := &session{conn: c, out: make(chan wire.ServerFrame, outboxBound)}
+	s := &session{conn: c, out: make(chan wire.ServerFrame, outboxBound), attachedAt: time.Now()}
 	h.mu.Lock()
 	if h.closing {
 		h.mu.Unlock()
@@ -338,6 +355,7 @@ func (h *Hub) Attach(c Conn) (detach func()) {
 	// this read finds the session already in the index and is handled by
 	// OnRevocation. There is no third case.
 	h.severIfDead(s)
+	h.probeSiblings(s)
 	return func() { h.detach(s) }
 }
 
@@ -398,9 +416,12 @@ func (s *session) run(h *Hub) {
 func (h *Hub) detach(s *session) {
 	h.mu.Lock()
 	removed := h.removeLocked(s)
-	// Typing entries are dropped HERE and not at a sever: the sever runs
-	// under the enqueuer's lock and must not turn around and emit, and the
-	// read loop's detach follows a sever promptly anyway.
+	// Typing entries are dropped HERE and not at a slow-consumer sever: that
+	// sever runs under the enqueuer's lock and must not turn around and emit,
+	// and the read loop's detach follows it promptly anyway. The one sever that
+	// does drop them itself is the unanswered probe (probe.go), which runs on
+	// its own timer goroutine, so it may emit, and whose peer may not answer a
+	// close handshake for seconds.
 	changed := h.dropTypingLocked(s)
 	n := h.count
 	h.mu.Unlock()
@@ -419,6 +440,7 @@ func (h *Hub) removeLocked(s *session) bool {
 	if _, ok := set[s]; !ok {
 		return false
 	}
+	s.stopProbeLocked()
 	delete(set, s)
 	if len(set) == 0 {
 		delete(h.sessions, s.conn.UserID())
@@ -987,7 +1009,7 @@ func (h *Hub) retry(ctx context.Context, budget time.Duration, op func() error) 
 	}
 }
 
-// Handle receives the two client frames the door does not answer itself.
+// Handle receives the three client frames the door does not answer itself.
 // On the session's read goroutine, like `send`.
 func (h *Hub) Handle(ctx context.Context, c Conn, f wire.ClientFrame) {
 	switch v := f.(type) {
@@ -995,8 +1017,10 @@ func (h *Hub) Handle(ctx context.Context, c Conn, f wire.ClientFrame) {
 		h.read(ctx, c, v)
 	case wire.ClientTyping:
 		h.typingFrame(ctx, c, v)
+	case wire.Pong:
+		h.pong(c, v.ID)
 	default:
-		// The door names the two frames it hands over; anything else here
+		// The door names the three frames it hands over; anything else here
 		// is a door change this switch did not follow.
 		h.logger.Warn("frame handed to the hub that it does not handle", "type", fmt.Sprintf("%T", f))
 	}
@@ -1189,6 +1213,9 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	var all []*session
 	for _, set := range h.sessions {
 		for s := range set {
+			// The drain closes every session itself, so no probe may fire
+			// into it.
+			s.stopProbeLocked()
 			all = append(all, s)
 		}
 	}

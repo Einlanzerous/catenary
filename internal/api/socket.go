@@ -11,10 +11,12 @@ package api
 // `ready` announces the dial, this file answers a `ping` with a `pong`, and a
 // session that goes quiet longer than the announced window severs itself —
 // never the reverse. THE SCHEMA'S Ping IS EXPLICITLY BIDIRECTIONAL and does
-// not forbid a server-originated one — this server simply has no use for
-// one: the watchdog already proves liveness from the client's own ping, and
-// a second, server-originated ping would only double the traffic for
-// nothing the watchdog does not already have. This file never touches the
+// not forbid a server-originated one. This server sends one for exactly one
+// reason, the sibling probe (CANT-374, internal/hub/probe.go): a new session
+// of a device pings that device's other sessions to find the ones whose client
+// has gone. It is not a heartbeat. The watchdog still proves liveness from the
+// client's own ping alone, and an inbound `pong` does not reset it. This file
+// never touches the
 // WebSocket protocol's own ping/pong control frames, though, and THAT is
 // invariant 3's ground: those are invisible to application code and
 // answerable by an intermediary, so a heartbeat built on them could not
@@ -196,11 +198,15 @@ type heartbeatWatchdog struct {
 // nothing here blocks, and nothing here has an opinion about the session
 // before this call — see serveSession for why that call is exactly at
 // `ready`.
-func startHeartbeatWatchdog(conn *websocket.Conn, window time.Duration) *heartbeatWatchdog {
+func startHeartbeatWatchdog(sess *Session, window time.Duration) *heartbeatWatchdog {
 	w := &heartbeatWatchdog{window: window}
 	w.timer = time.AfterFunc(window, func() {
-		w.severed.Store(true)
-		closeWith(conn, statusHeartbeatTimeout, "heartbeat timeout: no ping within the announced window")
+		// A session already asked to close (Session.Close) keeps that cause:
+		// its close handshake can outlast what is left of the window.
+		if sess.closed.Load() == nil {
+			w.severed.Store(true)
+		}
+		closeWith(sess.conn, statusHeartbeatTimeout, "heartbeat timeout: no ping within the announced window")
 	})
 	return w
 }
@@ -225,6 +231,15 @@ type Session struct {
 	DeviceID uuid.UUID
 
 	conn *websocket.Conn
+	// closed is what Close was first asked for, so that the read loop can put
+	// the cause on the one "session closed" line it writes.
+	closed atomic.Pointer[closeCause]
+}
+
+// closeCause is a status and reason this server chose.
+type closeCause struct {
+	status websocket.StatusCode
+	reason string
 }
 
 // Send writes one server frame. A write that fails has already ended the
@@ -234,11 +249,12 @@ func (s *Session) Send(ctx context.Context, f wire.ServerFrame) error {
 }
 
 // Close performs the close handshake with a status the client can act on:
-// the hub's drain (1001), its head-unreadable sever (1012), and this file's
-// own heartbeat timeout (4000, statusHeartbeatTimeout) — the peer is alive
-// in every case and the code is the point. It is closeWith with a receiver,
-// and the read loop sees the handshake complete and runs detach.
+// the hub's drain (1001), its head-unreadable sever (1012), a revocation
+// (4001) and an unanswered probe (4003) — the code is the point. It records
+// the cause for the read loop, which sees the connection end, logs it and runs
+// detach.
 func (s *Session) Close(status websocket.StatusCode, reason string) error {
+	s.closed.CompareAndSwap(nil, &closeCause{status: status, reason: reason})
 	closeWith(s.conn, status, reason)
 	return nil
 }
@@ -514,7 +530,7 @@ func serveSession(ctx context.Context, d Deps, conn *websocket.Conn, caller stor
 	// takes the whole of the hello deadline to say hello is not a session this
 	// watchdog has an opinion about yet — only a `ready`'d session can go
 	// quiet on a clock it was never told about.
-	watchdog := startHeartbeatWatchdog(conn, heartbeatWindow(heartbeatInterval, missedPongLimit))
+	watchdog := startHeartbeatWatchdog(sess, heartbeatWindow(heartbeatInterval, missedPongLimit))
 	defer watchdog.stop()
 
 	readLoop(ctx, d, sess, logger, watchdog)
@@ -583,7 +599,7 @@ func readLoop(ctx context.Context, d Deps, sess *Session, logger *slog.Logger, w
 					"window", watchdog.window.String())
 				return
 			}
-			endSession(ctx, sess.conn, logger, "open", err)
+			endOpen(ctx, sess, logger, err)
 			return
 		}
 		if f == nil {
@@ -600,17 +616,19 @@ func readLoop(ctx context.Context, d Deps, sess *Session, logger *slog.Logger, w
 			// itself live even if the reply that follows fails to write.
 			watchdog.ping()
 			if err := sess.Send(ctx, wire.Pong{ID: v.ID, At: ptrStamp(store.ServerTime())}); err != nil {
-				endSession(ctx, sess.conn, logger, "open", err)
+				endOpen(ctx, sess, logger, err)
 				return
 			}
 		case wire.Pong:
-			// The schema allows Pong in either direction, and this server
-			// could send a Ping of its own without breaking anything it
-			// states — it simply does not, because the watchdog already has
-			// what it needs from the client's own ping (see the file doc).
-			// So an inbound Pong here answers a ping this server never
-			// sent; accepted and, like every frame but Ping, it does not
-			// touch the watchdog above.
+			// The answer to the sibling probe, the one reason this server
+			// sends a ping of its own (see the file doc), so it is the hub's.
+			//
+			// IT DOES NOT TOUCH THE WATCHDOG, like every frame but Ping: if it
+			// did, a dead client whose probes something in between answered
+			// would never be severed.
+			if d.Handle != nil {
+				d.Handle(ctx, sess, v)
+			}
 		case wire.ClientHello:
 			// A second hello is a client bug, and ignoring it would hide the
 			// bug behind a session that looks fine.
@@ -681,7 +699,7 @@ func handleSend(ctx context.Context, d Deps, sess *Session, logger *slog.Logger,
 		// session carries on; a session severed for a non-member send would
 		// punish every other conversation the person is in.
 		if err := sess.Send(ctx, frame); err != nil {
-			endSession(ctx, sess.conn, logger, "open", err)
+			endOpen(ctx, sess, logger, err)
 			return false
 		}
 		return true
@@ -705,7 +723,7 @@ func handleSend(ctx context.Context, d Deps, sess *Session, logger *slog.Logger,
 		ack.Duplicate = &dup
 	}
 	if err := sess.Send(ctx, ack); err != nil {
-		endSession(ctx, sess.conn, logger, "open", err)
+		endOpen(ctx, sess, logger, err)
 		return false
 	}
 	return true
@@ -797,6 +815,19 @@ func endSession(ctx context.Context, conn *websocket.Conn, logger *slog.Logger, 
 	default:
 		logger.InfoContext(ctx, "session closed", "phase", phase, "status", int(status), "error", err)
 	}
+}
+
+// endOpen ends a session after `ready`. If this server asked for the close
+// (Session.Close), whatever error the session then ran into is that close, and
+// the line carries its cause: the one who asked records it, and whoever
+// observes the end logs once, on heartbeatWatchdog's pattern.
+func endOpen(ctx context.Context, sess *Session, logger *slog.Logger, err error) {
+	if c := sess.closed.Load(); c != nil {
+		logger.InfoContext(ctx, "session closed", "phase", "open",
+			"reason", c.reason, "status", int(c.status))
+		return
+	}
+	endSession(ctx, sess.conn, logger, "open", err)
 }
 
 // closeWith performs the close handshake with a reason the frame can carry —
