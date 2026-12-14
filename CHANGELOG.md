@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.29.0](https://github.com/Einlanzerous/catenary/compare/v0.28.0...v0.29.0) (2026-12-14)
+
+
+### Features
+
+* CANT-54 — Play internal testing lane: signing and release workflow ([#307](https://github.com/Einlanzerous/catenary/issues/307)) ([b4fa05a](https://github.com/Einlanzerous/catenary/commit/b4fa05a8cb101f60f4d360223559f05c555dd368))
+* **push:** CANT-51 — FCM sender and per-device push token registry ([#312](https://github.com/Einlanzerous/catenary/issues/312)) ([8786bf7](https://github.com/Einlanzerous/catenary/commit/8786bf7ce7ccf03b1ab605d22ce2ca67113bcdd6))
+* **push:** CANT-52 — wake-only push; the app fetches what it missed ([#313](https://github.com/Einlanzerous/catenary/issues/313)) ([cf1dbb1](https://github.com/Einlanzerous/catenary/commit/cf1dbb138a6d8bd70df47ba711a48ca59c5ef53d))
+* **push:** CANT-53 — per-conversation mute and tap-to-thread ([#314](https://github.com/Einlanzerous/catenary/issues/314)) ([2b97eb8](https://github.com/Einlanzerous/catenary/commit/2b97eb8fd8f03260c833e2048f85b15b318712ec))
+
+
+### Bug Fixes
+
+* **web:** CANT-391 — a tab left open recovers without a refresh ([#310](https://github.com/Einlanzerous/catenary/issues/310)) ([4848980](https://github.com/Einlanzerous/catenary/commit/4848980d857d4736175e1d4d84b4ad282b0da0ae))
+* **web:** recover from an expired edge sign-in instead of retrying forever (CANT-400) ([#309](https://github.com/Einlanzerous/catenary/issues/309)) ([e9beba8](https://github.com/Einlanzerous/catenary/commit/e9beba8cc3ac83e32a8a5bfdffbe7ccc20ac55bd))
+
+
+### Maintenance
+
+* CANT-167 — restore drill record and CANT-149 ownership ([#305](https://github.com/Einlanzerous/catenary/issues/305)) ([8765cfc](https://github.com/Einlanzerous/catenary/commit/8765cfcee6e396e6de6c4217a55fe08a203f58af))
+
 ## [0.28.0](https://github.com/Einlanzerous/catenary/compare/v0.27.0...v0.28.0) (2026-12-07)
 
 
