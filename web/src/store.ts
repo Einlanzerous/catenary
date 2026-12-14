@@ -369,10 +369,6 @@ export function unreadCount(c: Conversation): number {
   return state.read.has(c.id) ? 0 : newCount(c)
 }
 
-export const totalUnread = computed(() =>
-  state.conversations.reduce((n, c) => n + unreadCount(c), 0),
-)
-
 export const user = (id: string) => state.users[id]
 
 export const isMine = (m: RenderedMessage) => m.authorId === state.me
