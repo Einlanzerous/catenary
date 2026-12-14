@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.29.1](https://github.com/Einlanzerous/catenary/compare/v0.29.0...v0.29.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* CANT-375 — probe a device's other sessions on attach and sever the silent ones ([#308](https://github.com/Einlanzerous/catenary/issues/308)) ([d74e9e9](https://github.com/Einlanzerous/catenary/commit/d74e9e9f2a22f17f2fabffe054096f001fb5d4c4))
+* CANT-404 — Android launcher icon from the canvas logomark ([#306](https://github.com/Einlanzerous/catenary/issues/306)) ([7a32624](https://github.com/Einlanzerous/catenary/commit/7a326247afaf5ecbaa3c3976fee65d3f6b289e18))
+
+
+### Maintenance
+
+* CANT-381 — record §4 lists 4003, with its shared close vector ([#311](https://github.com/Einlanzerous/catenary/issues/311)) ([d8d1f12](https://github.com/Einlanzerous/catenary/commit/d8d1f121a9add40a72b7011ac564b7f6ec0636d3))
+
 ## [0.29.0](https://github.com/Einlanzerous/catenary/compare/v0.28.0...v0.29.0) (2026-12-14)
 
 
