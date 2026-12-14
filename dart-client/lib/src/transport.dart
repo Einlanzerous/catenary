@@ -42,7 +42,9 @@ const subprotocolV1 = 'catenary.v1';
 const tokenSubprotocolPrefix = 'catenary.token.';
 
 /// Go's `dialTimeout` and `syncTimeout`: a socket that has not opened, or a
-/// `/sync` that has not answered, in this long is a failed attempt.
+/// `/sync` that has not answered, in this long is a failed attempt. The first
+/// also bounds the SILENCE between open and `ready` (CANT-407): the heartbeat
+/// starts at `ready`, so nothing else gives up on a socket that died in between.
 const _dialTimeoutMs = 30000;
 const _syncTimeoutMs = 30000;
 
@@ -628,14 +630,12 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
     }
     final s = _Session(ws, ++_sessionGen, resolve);
     _session = s;
-    s.dialTimer = timers.setTimeout(() {
-      if (!s.opened) _abandon(s);
-    }, _dialTimeoutMs);
+    _deadline(s);
 
     ws.onOpen = () {
       if (s.ended) return;
       s.opened = true;
-      timers.clearTimeout(s.dialTimer);
+      _deadline(s);
       // THE HELLO IS WRITTEN BEFORE THE SOCKET IS PUBLISHED. The server closes
       // a session whose first frame is not a hello with a bare 1008, and
       // `send` writes to whatever `_conn` holds — so until the hello is on the
@@ -656,9 +656,23 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
       notify();
     };
     ws.onMessage = (data) {
-      if (!s.ended) _onMessage(s, data);
+      if (s.ended) return;
+      // Any frame before `ready` is the socket alive.
+      if (!s.readied) _deadline(s);
+      _onMessage(s, data);
     };
     ws.onClose = (code) => _endSession(s, code);
+  }
+
+  /// (Re)starts the wait for the socket to open, then for the next frame,
+  /// until `ready` ends it.
+  void _deadline(_Session s) {
+    timers.clearTimeout(s.dialTimer);
+    s.dialTimer = timers.setTimeout(() {
+      if (s.readied) return;
+      if (s.opened) _log.warn('severing: the socket opened and no ready arrived');
+      _abandon(s);
+    }, _dialTimeoutMs);
   }
 
   /// Ends a session this client gave up on — a heartbeat sever, a dial
@@ -827,6 +841,7 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
 
   void _onReady(_Session s, ServerReady r) {
     s.readied = true;
+    timers.clearTimeout(s.dialTimer);
     s.readyAt = now();
     s.intervalSec = r.heartbeatIntervalSec;
     _ready = true;
