@@ -356,10 +356,13 @@ final class Outbox {
         } catch (e) {
           // The fault: the throw is dropped, the entry stays `pending` with
           // its attachment unuploaded, and the next offer asks again.
-          if (_faults.refusalLoops) return;
+          // Closed while it was out: the entry is another context's now, and
+          // the store may be closed with this one.
+          if (_closed || _faults.refusalLoops) return;
           await _fail(clientId, UploadFailure('$e'));
           return;
         }
+        if (_closed) return;
         await _mutate(clientId, (x) {
           x.attachments = [
             for (final (j, b) in x.attachments.indexed)

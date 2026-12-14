@@ -72,24 +72,33 @@ final class LocalNotifier implements Notifier {
   Future<void> cancel(String conversationId) => _plugin.cancel(id: 0, tag: conversationId);
 }
 
-/// One wake at a time: two in a burst would sync the same pages and post the
-/// same notification.
+/// One catch-up at a time: two in a burst would sync the same pages and post
+/// the same notification.
 Future<void> _last = Future.value();
+
+/// The one send of queued messages running in this isolate (CANT-411). It is
+/// not part of [_last], so a later wake's notification does not wait on it.
+Future<void>? _draining;
 
 /// What Android runs for a wake while the app is not in the foreground, in an
 /// isolate of its own that shares nothing with the UI's.
 @pragma('vm:entry-point')
 Future<void> catenaryWake(RemoteMessage message) {
   if (message.data['type'] != 'wake') return Future.value();
-  return _last = _last.then((_) async {
-    const logger = DebugLogger();
+  const logger = DebugLogger();
+  Future<void> attempt(String what, Future<void> Function(String directory) run) async {
     try {
-      await runWake(directory: await supportDirectory(), notifier: await LocalNotifier.open(), logger: logger);
+      await run(await supportDirectory());
     } on Object catch (e) {
       // The type only: an exception's message can carry what it was sent.
-      logger.warn('wake failed', {'error': '${e.runtimeType}'});
+      logger.warn('$what failed', {'error': '${e.runtimeType}'});
     }
-  });
+  }
+
+  _last = _last.then((_) => attempt('wake', (dir) async => runWake(directory: dir, notifier: await LocalNotifier.open(), logger: logger)));
+  return _last.then((_) => _draining ??= attempt('wake send', (dir) => drainOutbox(directory: dir, logger: logger)).whenComplete(() {
+        _draining = null;
+      }));
 }
 
 /// Keeps the server told where to wake the signed-in device, and marks what

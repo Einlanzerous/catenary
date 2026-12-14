@@ -3,9 +3,11 @@
 /// picked file.
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:catenary_client/catenary_client.dart';
+import 'package:catenary_wire/catenary_wire.dart' show Uuid;
 import 'package:test/test.dart';
 
 import 'harness.dart';
@@ -52,4 +54,33 @@ void main() {
       }
     }
   });
+
+  // CANT-411: a wake ends its session on a deadline, possibly mid-upload.
+  test('closed while an upload is out, nothing is written to the store when it answers, either way', () async {
+    for (final refused in [false, true]) {
+      final uploader = _Held();
+      final ctx = await context(uploader: uploader);
+      ctx.transport.open();
+      await flush();
+      final entry = await ctx.outbox.compose(
+          OutboxDraft(conversationId: conv, attachments: [OutboundAttachmentDraft(kind: 'voice', source: MediaBytes(Uint8List(4)), durationMs: 1)]));
+      await flush();
+      ctx.close();
+      if (refused) {
+        uploader.answer.completeError(const UploadRefused('gone'));
+      } else {
+        uploader.answer.complete(uuid(9));
+      }
+      await flush();
+      final stored = (await ctx.stored(entry.clientId))!;
+      expect((stored.status, stored.attachments.single.upload), (OutboxStatus.pending, UploadState.pending), reason: 'refused: $refused');
+    }
+  });
+}
+
+final class _Held implements Uploader {
+  final answer = Completer<Uuid>();
+
+  @override
+  Future<Uuid> upload(OutboxEntry entry, OutboundAttachmentDraft attachment) => answer.future;
 }

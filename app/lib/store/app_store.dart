@@ -528,6 +528,9 @@ final class AppStore extends ChangeNotifier {
         _show();
       }),
       _seams.lifecycle.subscribe((e) {
+        // A wake may have sent or failed what was queued (CANT-411), and an
+        // outbox that does not hold the drain lock reads only when asked.
+        if (e == LifecycleEvent.visible) unawaited(session.outbox.refresh());
         if (e != LifecycleEvent.online && e != LifecycleEvent.offline) return;
         _online = e == LifecycleEvent.online;
         _showStatus();
