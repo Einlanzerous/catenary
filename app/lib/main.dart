@@ -172,6 +172,10 @@ class _ShellState extends State<_Shell> {
   late DateTime _now = widget.clock();
   late final List<ConversationView> _fixtures = fixtureConversations(_now);
   String? _openId;
+
+  /// Which open this is, so that a route popped to make way for another does
+  /// not record "none open" over the new one.
+  var _opens = 0;
   Timer? _minute;
 
   /// The conversation a cold start reopens (CANT-370), drawn in the shell's
@@ -216,6 +220,7 @@ class _ShellState extends State<_Shell> {
     // clock is a weekday a minute later.
     _minute = Timer.periodic(const Duration(minutes: 1), (_) => setState(() => _now = widget.clock()));
     final store = widget.store;
+    store?.addListener(_openRequested);
     if (store != null && store.startFailure == null && store.enrolled) {
       _restoring = store.takeRestore();
       if (_restoring != null) {
@@ -235,8 +240,22 @@ class _ShellState extends State<_Shell> {
     if (c != null) _openThread(store, c, restored: true);
   }
 
+  /// A tapped notification (CANT-53): whatever is over the rail is left and
+  /// the conversation is opened, at the thread's usual place, the newest
+  /// message with the "N NEW" rule above what is unread.
+  void _openRequested() {
+    final store = widget.store;
+    if (!mounted || store == null || !store.enrolled || _restoring != null) return;
+    final id = store.takeRequested();
+    final c = id == null ? null : store.conversation(id);
+    if (c == null) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _openThread(store, c);
+  }
+
   @override
   void dispose() {
+    widget.store?.removeListener(_openRequested);
     _minute?.cancel();
     super.dispose();
   }
@@ -293,10 +312,13 @@ class _ShellState extends State<_Shell> {
   /// cold-start push, which has no transition in.
   void _openThread(AppStore store, ConversationView c, {bool restored = false}) {
     setState(() => _openId = c.id);
+    final open = ++_opens;
     store.rememberOpen(c.id);
     Widget builder(BuildContext _) => _thread(store, c);
     final route = restored ? _RestoredRoute<void>(builder: builder) : MaterialPageRoute<void>(builder: builder);
-    Navigator.of(context).push(route).then((_) => store.rememberOpen(null));
+    Navigator.of(context).push(route).then((_) {
+      if (open == _opens) store.rememberOpen(null);
+    });
   }
 
   // The thread is its own route, so it listens for itself. A conversation the

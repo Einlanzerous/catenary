@@ -351,6 +351,13 @@ final class AppStore extends ChangeNotifier {
   /// (store/push.dart). Null where there is no push.
   void Function(Session session, SessionSeams seams)? onSession;
 
+  /// Run with a conversation's id when it is opened: its notification is done
+  /// with (store/push.dart). Null where there is no push.
+  void Function(String conversationId)? onOpened;
+
+  /// The conversation a tapped notification asked for, until it is shown.
+  String? _requested;
+
   Session? _session;
   Projection _projection = emptyProjection;
   List<OutboxItem> _outbox = const [];
@@ -395,14 +402,39 @@ final class AppStore extends ChangeNotifier {
   /// journal is on the device, so the list a cold start reads is already the
   /// list it had; the web's "wait for the page" case does not arise.
   String? takeRestore() {
+    // A tapped notification outranks what was open last time.
+    final asked = takeRequested();
+    if (asked != null) {
+      _remembered = null;
+      return asked;
+    }
     final id = _remembered;
     _remembered = null;
     return id != null && conversation(id) != null ? id : null;
   }
 
+  /// A notification for [conversationId] was tapped (CANT-53). The shell is
+  /// told, and a running session catches up: what the notification announced
+  /// was fetched by another isolate, which this one has not read.
+  void requestOpen(String conversationId) {
+    _requested = conversationId;
+    _session?.transport.catchUp();
+    notifyListeners();
+  }
+
+  /// The requested conversation, once, and only when the list holds it: one
+  /// this device has not heard of yet stays requested until it arrives.
+  String? takeRequested() {
+    final id = _requested;
+    if (id == null || conversation(id) == null) return null;
+    _requested = null;
+    return id;
+  }
+
   /// Records which conversation is open, or none ([conversationId] null), for
   /// the next cold start. A no-op without a session.
   void rememberOpen(String? conversationId) {
+    if (conversationId != null) onOpened?.call(conversationId);
     final session = _session;
     if (session == null) return;
     _remembered = null;

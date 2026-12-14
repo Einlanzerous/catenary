@@ -2021,6 +2021,27 @@ export function encodeDeviceRevokeOthersResponse(v: DeviceRevokeOthersResponse):
   })
 }
 
+// PUT /conversations/{id}/mute (CANT-53). Sets whether the CALLER is notified about
+// this conversation: a muted member is not sent a push wake, and reads
+// Conversation.muted on every device from its next /sync. It changes nothing for any
+// other member, and nothing about what they are sent or may read.
+export interface ConversationMuteRequest {
+  muted: boolean
+}
+
+export function decodeConversationMuteRequest(v: unknown, p = "ConversationMuteRequest"): ConversationMuteRequest {
+  const o = asObj(v, p)
+  return {
+    muted: o["muted"] === undefined || o["muted"] === null ? bad(`${p}.muted`, 'required field is missing') : asBool(o["muted"], `${p}.muted`),
+  }
+}
+
+export function encodeConversationMuteRequest(v: ConversationMuteRequest): Record<string, unknown> {
+  return compact({
+    "muted": v.muted,
+  })
+}
+
 // `PUT /push-token` — the calling device registers, or replaces, the token a wake is
 // sent to. The device is identified by its credential, never by the request, so one
 // device cannot set another's. Sent on every launch and whenever the platform rotates
@@ -2363,6 +2384,7 @@ export const codecs: Record<string, WireCodec> = {
   DeviceListResponse: { decode: (v) => decodeDeviceListResponse(v), encode: (v) => encodeDeviceListResponse(v as DeviceListResponse) },
   DevicePatchRequest: { decode: (v) => decodeDevicePatchRequest(v), encode: (v) => encodeDevicePatchRequest(v as DevicePatchRequest) },
   DeviceRevokeOthersResponse: { decode: (v) => decodeDeviceRevokeOthersResponse(v), encode: (v) => encodeDeviceRevokeOthersResponse(v as DeviceRevokeOthersResponse) },
+  ConversationMuteRequest: { decode: (v) => decodeConversationMuteRequest(v), encode: (v) => encodeConversationMuteRequest(v as ConversationMuteRequest) },
   PushTokenRequest: { decode: (v) => decodePushTokenRequest(v), encode: (v) => encodePushTokenRequest(v as PushTokenRequest) },
   MessageSendRequest: { decode: (v) => decodeMessageSendRequest(v), encode: (v) => encodeMessageSendRequest(v as MessageSendRequest) },
   DirectConversationRequest: { decode: (v) => decodeDirectConversationRequest(v), encode: (v) => encodeDirectConversationRequest(v as DirectConversationRequest) },

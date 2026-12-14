@@ -2524,6 +2524,29 @@ final class DeviceRevokeOthersResponse {
   });
 }
 
+/// PUT /conversations/{id}/mute (CANT-53). Sets whether the CALLER is notified about
+/// this conversation: a muted member is not sent a push wake, and reads
+/// Conversation.muted on every device from its next /sync. It changes nothing for any
+/// other member, and nothing about what they are sent or may read.
+final class ConversationMuteRequest {
+  const ConversationMuteRequest({
+    required this.muted,
+  });
+
+  final bool muted;
+
+  factory ConversationMuteRequest.fromJson(Object? v, [String p = "ConversationMuteRequest"]) {
+    final o = _obj(v, p);
+    return ConversationMuteRequest(
+      muted: o["muted"] == null ? _bad('${p}.muted', 'required field is missing') : _bool(o["muted"], '${p}.muted'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => _compact({
+    "muted": muted,
+  });
+}
+
 /// `PUT /push-token` — the calling device registers, or replaces, the token a wake is
 /// sent to. The device is identified by its credential, never by the request, so one
 /// device cannot set another's. Sent on every launch and whenever the platform rotates
@@ -2788,6 +2811,7 @@ const Map<String, WireCodec> codecs = {
   "DeviceListResponse": WireCodec(DeviceListResponse.fromJson, _encDeviceListResponse),
   "DevicePatchRequest": WireCodec(DevicePatchRequest.fromJson, _encDevicePatchRequest),
   "DeviceRevokeOthersResponse": WireCodec(DeviceRevokeOthersResponse.fromJson, _encDeviceRevokeOthersResponse),
+  "ConversationMuteRequest": WireCodec(ConversationMuteRequest.fromJson, _encConversationMuteRequest),
   "PushTokenRequest": WireCodec(PushTokenRequest.fromJson, _encPushTokenRequest),
   "MessageSendRequest": WireCodec(MessageSendRequest.fromJson, _encMessageSendRequest),
   "DirectConversationRequest": WireCodec(DirectConversationRequest.fromJson, _encDirectConversationRequest),
@@ -2835,6 +2859,7 @@ Map<String, dynamic> _encDevice(Object v) => (v as Device).toJson();
 Map<String, dynamic> _encDeviceListResponse(Object v) => (v as DeviceListResponse).toJson();
 Map<String, dynamic> _encDevicePatchRequest(Object v) => (v as DevicePatchRequest).toJson();
 Map<String, dynamic> _encDeviceRevokeOthersResponse(Object v) => (v as DeviceRevokeOthersResponse).toJson();
+Map<String, dynamic> _encConversationMuteRequest(Object v) => (v as ConversationMuteRequest).toJson();
 Map<String, dynamic> _encPushTokenRequest(Object v) => (v as PushTokenRequest).toJson();
 Map<String, dynamic> _encMessageSendRequest(Object v) => (v as MessageSendRequest).toJson();
 Map<String, dynamic> _encDirectConversationRequest(Object v) => (v as DirectConversationRequest).toJson();

@@ -160,7 +160,7 @@ Future<AppStore> deviceStore() async {
     devicePickImage,
     DeviceVoiceRecorder(),
   );
-  final push = await DevicePush.init();
-  if (push != null) store.onSession = (session, seams) => unawaited(push.attach(session, seams));
+  // Sets the store's push hooks, or does nothing where there is no push.
+  await DevicePush.init(store);
   return store;
 }
