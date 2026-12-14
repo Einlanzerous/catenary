@@ -95,6 +95,7 @@ final class Session {
     required this.credentials,
     required this.conversations,
     required this.linkPreviews,
+    required this.push,
     required this._close,
   });
 
@@ -115,6 +116,9 @@ final class Session {
 
   /// `POST /link-previews`, over the same refreshing credential (CANT-363).
   final LinkPreviewApi linkPreviews;
+
+  /// `PUT /push-token`, over the same refreshing credential (CANT-52).
+  final PushApi push;
   final void Function() _close;
   var _ended = false;
 
@@ -229,6 +233,7 @@ Future<SessionStart> startSession(SessionSeams seams, {Session? replacing, void 
     credentials: credentials,
     conversations: ConversationsApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
     linkPreviews: LinkPreviewApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
+    push: PushApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
     close: () {
       transport.stop();
       outbox.close();

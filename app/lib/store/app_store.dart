@@ -347,6 +347,10 @@ final class AppStore extends ChangeNotifier {
   final VoiceRecorder? _recorder;
   final bool _voiceEnabled;
 
+  /// Run for every session that starts, which is how push registers it
+  /// (store/push.dart). Null where there is no push.
+  void Function(Session session, SessionSeams seams)? onSession;
+
   Session? _session;
   Projection _projection = emptyProjection;
   List<OutboxItem> _outbox = const [];
@@ -507,6 +511,7 @@ final class AppStore extends ChangeNotifier {
       if (_connection.kind == ConnectionKind.reconnecting) _showStatus();
     });
     _show();
+    onSession?.call(session, _seams);
     return true;
   }
 
