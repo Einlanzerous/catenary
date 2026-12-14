@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.30.0](https://github.com/Einlanzerous/catenary/compare/v0.29.2...v0.30.0) (2026-12-14)
+
+
+### Features
+
+* **push:** CANT-411 — a push wake also sends what is queued ([#324](https://github.com/Einlanzerous/catenary/issues/324)) ([1a6af85](https://github.com/Einlanzerous/catenary/commit/1a6af85374e0398ba2959f79fe77fe0038c2c544))
+
+
+### Bug Fixes
+
+* CANT-407 — sever a socket that is silent before ready (Go and Dart) ([#323](https://github.com/Einlanzerous/catenary/issues/323)) ([cf47cab](https://github.com/Einlanzerous/catenary/commit/cf47cab706d8220c3bb8e76615b52a222709b1e9))
+* CANT-413 — refuse flag-like bot arguments and dash-leading handles ([#321](https://github.com/Einlanzerous/catenary/issues/321)) ([6ae9333](https://github.com/Einlanzerous/catenary/commit/6ae9333ce8a44dca593232e591924ba60bb39eb6))
+* **push:** CANT-412 — a push wake stands aside when the app is open ([#325](https://github.com/Einlanzerous/catenary/issues/325)) ([b3a0f0d](https://github.com/Einlanzerous/catenary/commit/b3a0f0ddaf6c93bc3bd92fd19c30f36be41e0839))
+
 ## [0.29.2](https://github.com/Einlanzerous/catenary/compare/v0.29.1...v0.29.2) (2026-12-14)
 
 
