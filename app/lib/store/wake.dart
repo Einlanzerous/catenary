@@ -1,7 +1,13 @@
-// What a push wake does (CANT-52). The push carries nothing: this catches the
-// journal up over /sync and posts a notification for what it finds there, so
-// every word on a notification came from the server over TLS and none of it
-// through Google. No socket is opened and the outbox is not drained.
+// What a push wake does (CANT-52, CANT-411). The push carries nothing: this
+// catches the journal up over /sync and posts a notification for what it finds
+// there, so every word on a notification came from the server over TLS and none
+// of it through Google. Then, only when this device holds messages still to be
+// sent, it runs a session until they have gone ([drainOutbox]).
+//
+// SENT ONCE, WHOEVER SENDS. The wake's outbox is the app's own, over the same
+// file: it sends only while it holds the drain lock (CANT-36 §8), which one
+// context at a time does, and every resend is under the entry's own
+// `client_id`, which the server deduplicates on.
 //
 // TWO MARKS, both a `log_seq`, in one small file beside the address:
 // `seen` is what the app held when it last left the foreground, and
@@ -171,5 +177,70 @@ Future<void> runWake({
     for (final c in cleanup.reversed) {
       c();
     }
+  }
+}
+
+/// The longest a wake spends sending. Android gives a background handler about
+/// half a minute in all; what has not gone by then stays queued.
+const drainDeadline = Duration(seconds: 20);
+
+/// Sends what this device still has queued (CANT-411), and returns when
+/// nothing is left that will be sent, or after [deadline]. Opens no socket and
+/// does nothing when the device is not enrolled or holds nothing to send.
+///
+/// The session is the app's own ([startSession]), so an upload, a retry and the
+/// drain lock behave as they do with the app open. When another context holds
+/// the lock, this waits for it to send, and takes over if it lets go.
+Future<void> drainOutbox({
+  required String directory,
+  HttpFetch? fetch,
+  UploadFetch? uploadFetch,
+  WebSocketConnect? connect,
+  Logger logger = const SilentLogger(),
+  Duration deadline = drainDeadline,
+  Duration poll = const Duration(milliseconds: 200),
+}) async {
+  if (readAddress(directory) == null || !await _holdsUnsent(directory)) return;
+  final started = await startSession(SessionSeams(
+    directory: directory,
+    // No screen and no network signal: nothing to tell the transport.
+    lifecycle: ManualLifecycle(),
+    fetch: fetch,
+    uploadFetch: uploadFetch,
+    connect: connect,
+    logger: logger,
+  ));
+  if (started is! SessionRunning) return;
+  final session = started.session;
+  try {
+    final spent = Stopwatch()..start();
+    while (spent.elapsed < deadline) {
+      // What another context sent or settled is seen only by reading.
+      await session.outbox.refresh();
+      if (!session.outbox.view().any((i) => i.state != OutboxState.failed)) return;
+      if (session.transport.status().terminal.kind != TerminalKind.none) return;
+      await Future<void>.delayed(poll);
+    }
+  } finally {
+    session.end();
+  }
+}
+
+/// Whether the enrolled account has an entry the outbox would still send. Read
+/// before a session is built, so a wake with nothing to send opens no socket.
+Future<bool> _holdsUnsent(String directory) async {
+  final credentials = SqliteCredentialStore.open('$directory/$journalFileName');
+  final String? userId;
+  try {
+    userId = (await credentials.read())?.userId;
+  } finally {
+    credentials.close();
+  }
+  if (userId == null || !File('$directory/$outboxFileName').existsSync()) return false;
+  final outbox = SqliteOutboxStore.open('$directory/$outboxFileName');
+  try {
+    return (await outbox.list()).any((e) => e.accountId == userId && e.status == OutboxStatus.pending);
+  } finally {
+    outbox.close();
   }
 }
