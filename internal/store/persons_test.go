@@ -282,6 +282,8 @@ func TestDeriveHandle(t *testing.T) {
 		{"punctuation-only local part falls back to user", "...@example.com", "user"},
 		{"a 64-octet local part truncates to 32", strings.Repeat("a", 64) + "@example.com", strings.Repeat("a", 32)},
 		{"leading and trailing punctuation is trimmed", "-.alice.-@example.com", "alice"},
+		// CANT-413: no write path may produce a handle that reads as a flag.
+		{"a leading -- is trimmed", "--help@example.com", "help"},
 		// Found in review (#79): a stem whose 33rd character was the ONLY
 		// thing keeping an internal dot from being the last one. Truncating
 		// to 32 without re-trimming would return "...29 a's....b." — ending

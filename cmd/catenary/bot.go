@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 
@@ -42,6 +43,22 @@ func runBot(args []string) error {
 	case "create", "token", "list", "revoke":
 	default:
 		return fmt.Errorf("bot: unknown action %q (want create, token, list or revoke)", args[0])
+	}
+
+	// NO ACTION TAKES A FLAG, SO ANYTHING THAT LOOKS LIKE ONE STOPS HERE,
+	// before there is a database to write to. `bot create --help` once made an
+	// account called `--help` on production and printed a live token for it
+	// (CANT-413). Every argument is checked, not only the handle: in
+	// `bot create argosy --help` the flag would become the display name.
+	for _, a := range args[1:] {
+		if !strings.HasPrefix(strings.TrimSpace(a), "-") {
+			continue
+		}
+		usage()
+		if a == "-h" || a == "--help" {
+			return nil
+		}
+		return fmt.Errorf("bot %s: %q looks like a flag and this command takes none; nothing was written", args[0], a)
 	}
 
 	cfg, err := config.Load()
@@ -106,6 +123,8 @@ func botCreate(ctx context.Context, st *store.Store, args []string) error {
 
 	id, err := st.CreateBot(ctx, handle, displayName)
 	switch {
+	case errors.Is(err, store.ErrInvalidHandle):
+		return fmt.Errorf("bot create: the handle %q starts with a \"-\"; no account was created", handle)
 	case errors.Is(err, store.ErrHandleTaken):
 		// Named rather than wrapped in a generic failure, because the row it
 		// collided with may be a PERSON, and the operator needs to know that

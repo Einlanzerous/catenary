@@ -236,3 +236,67 @@ func TestBotRejectsAnUnknownAction(t *testing.T) {
 		t.Error("`catenary bot` with no action succeeded")
 	}
 }
+
+// CANT-413: `bot create --help` once made an account called `--help` and
+// printed its token. Run against a real database so "writes nothing" is read
+// off the tables rather than off the returned error.
+func TestRunBotWritesNothingForAFlagLikeArgument(t *testing.T) {
+	dsn := os.Getenv("CATENARY_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("CATENARY_TEST_DATABASE_URL not set; skipping database test")
+	}
+	ctx, pool, st, _ := authFixture(t)
+	t.Setenv("CATENARY_DATABASE_URL", dsn)
+
+	// A real bot, so `token` and `revoke` have something they could reach and
+	// the display-name cases have a handle that would otherwise be accepted.
+	id, err := st.CreateBot(ctx, "argosy", "Argosy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.IssueBotToken(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	counts := func() (users, tokens, live int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `
+			SELECT (SELECT count(*) FROM users),
+			       (SELECT count(*) FROM access_tokens),
+			       (SELECT count(*) FROM access_tokens WHERE revoked_at IS NULL)`).
+			Scan(&users, &tokens, &live); err != nil {
+			t.Fatal(err)
+		}
+		return users, tokens, live
+	}
+	wantUsers, wantTokens, wantLive := counts()
+
+	for _, tc := range []struct {
+		args []string
+		help bool
+	}{
+		{[]string{"create", "--help"}, true},
+		{[]string{"create", "-h"}, true},
+		{[]string{"create", "--force"}, false},
+		{[]string{"create", " --force"}, false},
+		{[]string{"create", "beacon", "--help"}, true},
+		{[]string{"token", "--help"}, true},
+		{[]string{"token", "argosy", "--force"}, false},
+		{[]string{"revoke", "--help"}, true},
+		{[]string{"revoke", "argosy", "--dry-run"}, false},
+	} {
+		out, err := capturedStdout(t, func() error { return runBot(tc.args) })
+		if tc.help && err != nil {
+			t.Errorf("runBot(%q) = %v, want usage and nil", tc.args, err)
+		}
+		if !tc.help && err == nil {
+			t.Errorf("runBot(%q) succeeded, want a refusal", tc.args)
+		}
+		if out != "" {
+			t.Errorf("runBot(%q) wrote to stdout, which is where a token goes: %q", tc.args, out)
+		}
+		if users, tokens, live := counts(); users != wantUsers || tokens != wantTokens || live != wantLive {
+			t.Fatalf("runBot(%q) wrote: users %d->%d, tokens %d->%d, live %d->%d",
+				tc.args, wantUsers, users, wantTokens, tokens, wantLive, live)
+		}
+	}
+}
