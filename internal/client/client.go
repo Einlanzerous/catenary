@@ -290,6 +290,12 @@ type Config struct {
 	// never above the ceiling.
 	Jitter io.Reader
 
+	// ReadyTimeout bounds the SILENCE between the upgrade and `ready`
+	// (CANT-407), restarting on each frame. The heartbeat starts at `ready`,
+	// so nothing else gives up on a socket that died in between. Zero means
+	// 30 s, which is what everything deployed uses.
+	ReadyTimeout time.Duration
+
 	// Refresh turns on CANT-31's record §1: a proactive refresh before a dial
 	// whenever less than max(60 s, ⅓ of the served lifetime) remains, and a
 	// reactive one — single-flight, then ONE retry — on Catenary's own 401
@@ -1090,9 +1096,25 @@ func (c *Client) session(ctx context.Context) (opened, readied bool, preceding *
 		return true, false, nil, ctx.Err()
 	}
 
+	quiet := c.cfg.ReadyTimeout
+	if quiet <= 0 {
+		quiet = dialTimeout
+	}
 	for {
-		_, data, err := conn.Read(sctx)
+		// UNTIL `ready`, THE READ ITSELF IS BOUNDED (CANT-407). An expired
+		// read context closes the socket with no close frame, which is
+		// record §4's abnormal closure: reconnect with backoff.
+		rctx, rcancel := sctx, context.CancelFunc(func() {})
+		if !readied {
+			rctx, rcancel = context.WithTimeout(sctx, quiet)
+		}
+		_, data, err := conn.Read(rctx)
+		silent := !readied && errors.Is(rctx.Err(), context.DeadlineExceeded)
+		rcancel()
 		if err != nil {
+			if silent {
+				c.log.Warn("severing: the socket opened and no ready arrived", "silence", quiet)
+			}
 			return true, readied, preceding, fmt.Errorf("client: read: %w", err)
 		}
 		// EVERY FRAME CLEARS IT, and only a session-level `error` sets it

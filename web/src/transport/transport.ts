@@ -76,8 +76,8 @@ export const TOKEN_SUBPROTOCOL_PREFIX = 'catenary.token.'
 
 /** Go's `dialTimeout` and `syncTimeout`: a socket that has not opened, or a
  *  `/sync` that has not answered, in this long is a failed attempt. The first
- *  also bounds the SILENCE between open and `ready` (CANT-391), which Go does
- *  not: the heartbeat starts at `ready`, so nothing else ever gives up on a
+ *  also bounds the SILENCE between open and `ready` (CANT-391; the Go and Dart
+ *  clients, CANT-407): the heartbeat starts at `ready`, so nothing else ever gives up on a
  *  socket that died in between, and no wake or RETRY NOW can replace it. */
 const DIAL_TIMEOUT_MS = 30_000
 const SYNC_TIMEOUT_MS = 30_000

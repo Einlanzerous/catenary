@@ -110,13 +110,52 @@ void main() {
     expect(r.t.status().ready, isTrue);
   });
 
+  test('CANT-407 · a socket that opens and is silent before ready is severed and redialed', () async {
+    final r = Rig();
+    r.sync.answer = (_) => bootstrapPage();
+    r.t.start();
+    await flush();
+    final s = r.net.last..open();
+    await r.clock.advance(29999);
+    expect(s.closedByClient, isNull);
+    await r.clock.advance(1);
+    expect(s.closedByClient, isNotNull, reason: '30 s of silence after open');
+    expect(r.t.status().connected, isFalse);
+    expect(r.t.status().terminal.kind, TerminalKind.none);
+    expect(r.t.status().stats.heartbeatSevers, 0, reason: 'not the heartbeat: it never started');
+    await r.clock.advance(1000);
+    expect(r.net.last, isNot(same(s)), reason: 'and it dials again');
+  });
+
+  test('CANT-407 · frames before ready restart that deadline, and ready ends it', () async {
+    final r = Rig();
+    r.sync.answer = (_) => bootstrapPage();
+    r.t.start();
+    await flush();
+    final s = r.net.last..open();
+    for (var i = 0; i < 4; i++) {
+      await r.clock.advance(20000);
+      s.frame(messageFrame(message(i + 1)));
+    }
+    expect(s.closedByClient, isNull, reason: '80 s in, never 30 s silent');
+    s.frame(ready(heartbeatIntervalSec: 90));
+    await flush();
+    await r.clock.advance(80000);
+    expect(r.t.status().ready, isTrue);
+    expect(s.closedByClient, isNull, reason: 'after ready the heartbeat is the only judge');
+  });
+
   test('the heartbeat: from ready, at the announced interval, matched by id, severed at the limit', () async {
     final r = Rig();
     r.sync.answer = (_) => bootstrapPage();
     r.t.start();
     await flush();
     final s = r.net.last..open();
-    await r.clock.advance(100000);
+    // Frames keep the pre-ready silence deadline (CANT-407) off the socket.
+    for (var i = 0; i < 5; i++) {
+      await r.clock.advance(20000);
+      s.raw(jsonEncode({'type': 'something_new'}));
+    }
     expect(s.written_<Ping>(), isEmpty, reason: 'no ping before ready');
 
     // An interval that is not the default, so nothing here can be a constant.
