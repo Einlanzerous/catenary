@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logomark's cut-out (canvas 07, form 1C "Span"): the geometry of
+     app/lib/widgets/logomark.dart, on the canvas's own 48-unit grid. The grid
+     maps onto the middle 72dp of the 108dp layer, which is what a launcher
+     shows of it, and everything drawn stays inside the 66dp safe circle. The
+     amber tile is the background layer. Also the themed-icon layer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.5"
+        android:scaleY="1.5"
+        android:translateX="18"
+        android:translateY="18">
+        <path
+            android:fillColor="@color/ic_launcher_cut"
+            android:pathData="M10,12h3.4v28h-3.4z M34.6,12h3.4v28h-3.4z M5,31h38v2.4h-38z" />
+        <path
+            android:pathData="M12,15 Q24,27 36,15"
+            android:strokeColor="@color/ic_launcher_cut"
+            android:strokeWidth="3" />
+    </group>
+</vector>
