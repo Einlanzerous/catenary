@@ -9,6 +9,11 @@
 // context at a time does, and every resend is under the entry's own
 // `client_id`, which the server deduplicates on.
 //
+// AN OPEN APP IS LEFT TO IT (CANT-412). While the app is on screen it holds a
+// lock of its own ([ForegroundHold]), and a wake that finds it held neither
+// syncs, notifies nor sends. The system releases it with the process, so an
+// app that was killed leaves nothing behind that would silence a wake.
+//
 // TWO MARKS, both a `log_seq`, in one small file beside the address:
 // `seen` is what the app held when it last left the foreground, and
 // `notified` what a notification has already covered. Neither is the journal's
@@ -88,6 +93,49 @@ void writeWakeMarks(String directory, String userId, WakeMarks marks) {
 
 int maxLogSeq(Iterable<wire.Message> messages) => messages.fold(0, (m, x) => max(m, x.logSeq));
 
+const foregroundLockName = 'catenary.foreground';
+
+/// Held by the app for as long as it is on screen: taken on `visible`, let go
+/// on `hidden`. [onScreen] is how it stands now, which a `Lifecycle` does not
+/// report.
+final class ForegroundHold {
+  ForegroundHold(String directory, Lifecycle lifecycle, {required bool onScreen}) : _locks = SqliteLocks(directory) {
+    _off = lifecycle.subscribe((e) {
+      if (e == LifecycleEvent.visible) _take();
+      if (e == LifecycleEvent.hidden) _letGo();
+    });
+    if (onScreen) _take();
+  }
+
+  final SqliteLocks _locks;
+  late final void Function() _off;
+  void Function()? _release;
+
+  // Retried while a wake is looking (`appIsOpen` holds it for that instant).
+  void _take() => _release ??= SqliteDrainLock(_locks, name: foregroundLockName).request(() {});
+
+  void _letGo() {
+    _release?.call();
+    _release = null;
+  }
+
+  void close() {
+    _off();
+    _letGo();
+    _locks.close();
+  }
+}
+
+/// Whether the app is on screen, by whether somebody holds its lock.
+bool appIsOpen(String directory) {
+  final locks = SqliteLocks(directory);
+  try {
+    return !locks.tryAcquire(foregroundLockName);
+  } finally {
+    locks.close();
+  }
+}
+
 /// The app is leaving the foreground: everything it holds has been on offer.
 void markSeen(String directory, String userId, Iterable<wire.Message> held) {
   final old = readWakeMarks(directory, userId);
@@ -123,7 +171,7 @@ List<Notice> noticesFor({
 
 /// One wake, in a process that may hold nothing: the address, the credential
 /// and the journal are read from [directory] each time. Does nothing on a
-/// device that is not enrolled. Throws when the server cannot be reached; the
+/// device that is not enrolled, or while the app is open. Throws when the server cannot be reached; the
 /// next wake, or the next launch, catches up.
 Future<void> runWake({
   required String directory,
@@ -132,7 +180,7 @@ Future<void> runWake({
   Logger logger = const SilentLogger(),
 }) async {
   final address = readAddress(directory);
-  if (address == null) return;
+  if (address == null || appIsOpen(directory)) return;
   final cleanup = <void Function()>[];
   try {
     final credentials = SqliteCredentialStore.open('$directory/$journalFileName');
@@ -155,6 +203,8 @@ Future<void> runWake({
       fetch: fetch,
     );
 
+    // Opened while this ran: the app has it now.
+    if (appIsOpen(directory)) return;
     final after = journal.snapshot();
     // Read on another device since it was announced: take it down.
     for (final c in after.conversations) {
@@ -186,7 +236,8 @@ const drainDeadline = Duration(seconds: 20);
 
 /// Sends what this device still has queued (CANT-411), and returns when
 /// nothing is left that will be sent, or after [deadline]. Opens no socket and
-/// does nothing when the device is not enrolled or holds nothing to send.
+/// does nothing when the device is not enrolled, holds nothing to send, or has
+/// the app open. An app opened while this runs is left the rest.
 ///
 /// The session is the app's own ([startSession]), so an upload, a retry and the
 /// drain lock behave as they do with the app open. When another context holds
@@ -200,7 +251,7 @@ Future<void> drainOutbox({
   Duration deadline = drainDeadline,
   Duration poll = const Duration(milliseconds: 200),
 }) async {
-  if (readAddress(directory) == null || !await _holdsUnsent(directory)) return;
+  if (readAddress(directory) == null || appIsOpen(directory) || !await _holdsUnsent(directory)) return;
   final started = await startSession(SessionSeams(
     directory: directory,
     // No screen and no network signal: nothing to tell the transport.
@@ -214,7 +265,8 @@ Future<void> drainOutbox({
   final session = started.session;
   try {
     final spent = Stopwatch()..start();
-    while (spent.elapsed < deadline) {
+    // Ending the session is what hands the drain lock to the app.
+    while (spent.elapsed < deadline && !appIsOpen(directory)) {
       // What another context sent or settled is seen only by reading.
       await session.outbox.refresh();
       if (!session.outbox.view().any((i) => i.state != OutboxState.failed)) return;

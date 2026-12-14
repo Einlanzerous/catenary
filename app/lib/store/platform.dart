@@ -150,11 +150,18 @@ final class DeviceVoiceRecorder implements VoiceRecorder {
   Future<void> dispose() => _rec.dispose();
 }
 
+/// Whether the app is on screen now. No state yet is a launch in progress,
+/// which is on its way there.
+bool deviceOnScreen() => switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => false,
+      _ => true,
+    };
+
 /// The store over this device's own seams: its support directory, its network
 /// and lifecycle signals, and `debugPrint` for the log. Not started.
 Future<AppStore> deviceStore() async {
   final store = AppStore(
-    SessionSeams(directory: await supportDirectory(), lifecycle: FlutterLifecycle(), logger: const DebugLogger()),
+    SessionSeams(directory: await supportDirectory(), lifecycle: FlutterLifecycle(), logger: const DebugLogger(), onScreen: deviceOnScreen),
     systemClock,
     wipeJournalFile,
     devicePickImage,

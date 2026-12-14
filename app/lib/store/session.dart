@@ -48,7 +48,10 @@ final class SessionSeams {
     this.connect,
     this.logger,
     this.transportFactory = createTransport,
+    this.onScreen = _onScreen,
   });
+
+  static bool _onScreen() => true;
 
   /// Where `catenary.db`, `catenary-outbox.db`, the lock files and `server`
   /// live: the application-support directory on a device.
@@ -66,6 +69,10 @@ final class SessionSeams {
   final WebSocketConnect? connect;
   final Logger? logger;
   final TransportFactory transportFactory;
+
+  /// Whether the app is on screen now; [lifecycle] reports only the changes.
+  /// Default: it is.
+  final bool Function() onScreen;
 }
 
 /// What [startSession] found.

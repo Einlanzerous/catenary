@@ -47,6 +47,7 @@ import 'session.dart';
 import 'start.dart';
 import 'status.dart';
 import 'voice.dart';
+import 'wake.dart';
 
 /// What the banner reads, from what the transport knows. Pure: [now]
 /// (wall-clock ms) and [online] are passed in. Follows `connectionInfo` in
@@ -371,6 +372,10 @@ final class AppStore extends ChangeNotifier {
 
   StartFailure? _startFailure;
 
+  /// What tells a push wake the app is open (CANT-412). Taken once a session
+  /// runs, and kept across a re-enrollment, until the store is disposed.
+  ForegroundHold? _foreground;
+
   /// The conversation this account had open when the app last ran, read at
   /// [start] and consumed once by [takeRestore] (CANT-370).
   String? _remembered;
@@ -421,6 +426,10 @@ final class AppStore extends ChangeNotifier {
     _session?.transport.catchUp();
     notifyListeners();
   }
+
+  /// A wake reached the open app (CANT-412): catch up now, in case the socket
+  /// has not said so.
+  void catchUp() => _session?.transport.catchUp();
 
   /// The requested conversation, once, and only when the list holds it: one
   /// this device has not heard of yet stays requested until it arrives.
@@ -502,6 +511,7 @@ final class AppStore extends ChangeNotifier {
     }
     _typing.clear();
     _session = session;
+    _foreground ??= ForegroundHold(_seams.directory, _seams.lifecycle, onScreen: _seams.onScreen());
     _remembered = readOpenConversation(_seams.directory, session.credential.userId);
     final transport = session.transport;
     // Once per session, after the first completed catch-up (CANT-254 ruling 3,
@@ -989,6 +999,8 @@ final class AppStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _recorder?.dispose().ignore();
+    _foreground?.close();
+    _foreground = null;
     _detach();
     _session?.end();
     _session = null;

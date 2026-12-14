@@ -5,6 +5,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:catenary/store/address.dart';
 import 'package:catenary/store/session.dart';
@@ -160,6 +161,65 @@ void main() {
 
   test("another account's marks are not this account's", () {
     markSeen(dir.path, them, [message(9)]);
+    expect(readWakeMarks(dir.path, me), isNull);
+  });
+
+  test('with the app open a wake asks nothing and posts nothing; put away, it does both', () async {
+    await enroll();
+    final lifecycle = ManualLifecycle();
+    final app = ForegroundHold(dir.path, lifecycle, onScreen: true);
+    addTearDown(app.close);
+    pages = [page([message(1)], [conversation(room)], logSeq: 1)];
+
+    await wake();
+    expect(asked, isEmpty);
+    expect(notifier.shown, isEmpty);
+    expect(notifier.cancelled, isEmpty);
+
+    lifecycle.emit(LifecycleEvent.hidden);
+    await wake();
+    expect(asked, hasLength(1));
+    expect([for (final n in notifier.shown) n.conversationId], [room]);
+
+    lifecycle.emit(LifecycleEvent.visible);
+    notifier.shown.clear();
+    await wake();
+    expect(asked, hasLength(1));
+    expect(notifier.shown, isEmpty);
+  });
+
+  test("the app's lock is seen from another isolate, which is where a wake runs", () async {
+    final app = ForegroundHold(dir.path, ManualLifecycle(), onScreen: true);
+    final path = dir.path;
+    expect(await Isolate.run(() => appIsOpen(path)), isTrue);
+    app.close();
+    expect(await Isolate.run(() => appIsOpen(path)), isFalse);
+  });
+
+  test('an app that is gone leaves nothing behind, and one started off screen holds nothing', () async {
+    await enroll();
+    ForegroundHold(dir.path, ManualLifecycle(), onScreen: true).close();
+    final hidden = ForegroundHold(dir.path, ManualLifecycle(), onScreen: false);
+    addTearDown(hidden.close);
+    expect(appIsOpen(dir.path), isFalse);
+    pages = [page([message(1)], [conversation(room)], logSeq: 1)];
+    await wake();
+    expect(notifier.shown, hasLength(1));
+  });
+
+  test('an app opened while the wake was syncing is not notified over', () async {
+    await enroll();
+    ForegroundHold? app;
+    addTearDown(() => app?.close());
+    await runWake(
+      directory: dir.path,
+      notifier: notifier,
+      fetch: (req) async {
+        app = ForegroundHold(dir.path, ManualLifecycle(), onScreen: true);
+        return HttpAnswer(200, jsonEncode(page([message(1)], [conversation(room)], logSeq: 1).toJson()));
+      },
+    );
+    expect(notifier.shown, isEmpty);
     expect(readWakeMarks(dir.path, me), isNull);
   });
 
