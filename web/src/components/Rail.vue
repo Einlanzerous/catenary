@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { pickerState } from '@/conversations'
-import { directs, openAccount, openNew, openSearch, rooms, state, totalUnread, user } from '@/store'
+import { directs, openAccount, openNew, openSearch, rooms, state, user } from '@/store'
 import Avatar from './Avatar.vue'
 import ConversationRow from './ConversationRow.vue'
 import Logomark from './Logomark.vue'
@@ -31,9 +31,6 @@ function reveal(open: () => void) {
       <!-- Canvas 07: the 1C tile at 18px where the blank square was. -->
       <Logomark :size="18" />
       <span class="wordmark">CATENARY</span>
-      <span class="who">
-        {{ me?.name.split(' ')[0].toUpperCase() }} · {{ totalUnread }}
-      </span>
       <!-- CANT-270: the one control for starting a conversation. Disabled
            while a create is in flight, and before a device is enrolled. -->
       <button class="new" :class="{ open: state.view === 'new' }" :aria-pressed="state.view === 'new'" :disabled="!state.me || pickerState.busy" @click="reveal(openNew)">+ NEW</button>
@@ -100,8 +97,6 @@ function reveal(open: () => void) {
 }
 
 .brand {
-  /* A grid item's min-width is auto, which lets a long `.who` stretch the
-   * implicit column past the rail; 0 holds the header to the rail's width. */
   min-width: 0;
   display: flex;
   gap: 10px;
@@ -117,20 +112,6 @@ function reveal(open: () => void) {
   color: var(--text-primary);
 }
 
-/* CANT-302: the label yields first. It truncates with an ellipsis so a long
- * name never pushes `+ NEW` out of the 304px header (`min-width: 0` lets a
- * flex item shrink below its text). */
-.who {
-  margin-left: auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: var(--type-label);
-  letter-spacing: 0.1em;
-  color: var(--text-meta);
-}
-
 .new {
   /* CANT-302: the rail header's primary action, in the brand gold. Its box
    * is the logomark's height, 18px: the label's 12px line (from
@@ -140,6 +121,8 @@ function reveal(open: () => void) {
    * snaps the hit test inward by about a pixel. */
   position: relative;
   flex: none;
+  /* CANT-414: the header carries no name; + NEW holds the right edge. */
+  margin-left: auto;
   padding: 2px;
   font: var(--type-label);
   font-size: 13px;

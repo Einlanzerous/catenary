@@ -10,7 +10,7 @@
  *                  4.5:1 in both (the numbers are printed)
  *   the states     hover is a brightness step, focus-visible an outline,
  *                  disabled drops the fill; no raw hex anywhere in the rule
- *   `.who`         truncates with an ellipsis so the button never yields
+ *   the header     (CANT-414) no name or count; + NEW holds the right edge
  *   the footer     (CANT-304) the rail's one column is `minmax(0, 1fr)`, not
  *                  `auto`; `.me .name` and a row's `.name` truncate with an
  *                  ellipsis; the footer's other items do not shrink
@@ -147,15 +147,11 @@ test('disabled drops the fill and names --text-disabled, never the gold', () => 
   assert.ok(!Object.values(off).some((v) => v.includes('--accent-mark')), JSON.stringify(off))
 })
 
-test('.who truncates so the button never shrinks first', () => {
-  const who = rule('.who')
-  assert.equal(parseFloat(who['min-width']), 0)
-  assert.equal(who.overflow, 'hidden')
-  assert.equal(who['text-overflow'], 'ellipsis')
-  assert.equal(who['white-space'], 'nowrap')
-  // Without this the grid item grows to its content and the header outgrows
-  // the rail: `.who` would never be narrower than its text.
-  assert.equal(parseFloat(rule('.brand')['min-width']), 0)
+test('the header carries no name or count, and + NEW holds the right edge (CANT-414)', () => {
+  const header = /<header class="brand">([\s\S]*?)<\/header>/.exec(rail)?.[1]
+  assert.ok(header, 'the rail header')
+  assert.ok(!header.includes('{{'), 'nothing interpolated beside the wordmark')
+  assert.equal(rule('.new')['margin-left'], 'auto')
 })
 
 test('the button keeps CANT-270 wiring: click, disabled, reveal(openNew)', () => {
