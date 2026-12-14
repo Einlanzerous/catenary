@@ -49,6 +49,7 @@ func TestTheCloseTableIsTheRecords(t *testing.T) {
 		{"1012 head unreadable", 1012, nil, reconnect},
 		{"4000 heartbeat timeout", 4000, nil, reconnect},
 		{"4002 hello timeout", 4002, nil, reconnect},
+		{"4003 superseded", 4003, nil, reconnect},
 		{"abnormal closure", -1, nil, reconnect},
 		{"1000, unlisted", 1000, nil, reconnect},
 		{"1009, unlisted", 1009, nil, reconnect},

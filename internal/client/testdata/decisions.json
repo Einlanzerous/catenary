@@ -193,6 +193,18 @@
       }
     },
     {
+      "name": "close_4003_superseded",
+      "kind": "close",
+      "why": "The server closes 4003 on a session that did not answer its sibling probe (CANT-374); a client that was only slow reconnects. Record §4; restates a row of TestTheCloseTableIsTheRecords (terminal_test.go).",
+      "in": {
+        "status": 4003,
+        "preceding": null
+      },
+      "want": {
+        "verdict": "reconnect"
+      }
+    },
+    {
       "name": "close_no_status_abnormal_closure",
       "kind": "close",
       "why": "No close frame at all (Go -1, TS null): everything not listed reconnects. Record §4; restates a row of TestTheCloseTableIsTheRecords (terminal_test.go).",
