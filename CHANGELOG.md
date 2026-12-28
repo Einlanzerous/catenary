@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.30.1](https://github.com/Einlanzerous/catenary/compare/v0.30.0...v0.30.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **app:** CANT-420 — a release build carries the Firebase config ([#326](https://github.com/Einlanzerous/catenary/issues/326)) ([b12c2f1](https://github.com/Einlanzerous/catenary/commit/b12c2f1c6a21f328f58fd38a069618dcceca75c0))
+* **app:** CANT-421 — keep the app's data out of Android backups ([#328](https://github.com/Einlanzerous/catenary/issues/328)) ([8c350e0](https://github.com/Einlanzerous/catenary/commit/8c350e0c43e3d9754360ef6987f38e282be2e6f6))
+
 ## [0.30.0](https://github.com/Einlanzerous/catenary/compare/v0.29.2...v0.30.0) (2026-12-14)
 
 
