@@ -1,6 +1,6 @@
 # Catenary — Privacy Policy
 
-_Last updated: 2026-12-27_
+_Last updated: 2026-12-28_
 
 Catenary is a chat client for a self-hosted server. It shows nothing until you connect it to a server that you, or someone you know, runs. The developer of the app does not operate a public service and receives no data from the app.
 
@@ -16,7 +16,7 @@ The app uses Google's Firebase Cloud Messaging, and registers with it when it st
 
 ## Data stored on your device
 
-The app keeps your server's address, your sign-in credential and a copy of your conversations in its private storage. Depending on your phone's settings, Android may include an app's storage in your own device backup. Uninstalling the app removes the copy on the phone.
+The app keeps your server's address, your sign-in credential and a copy of your conversations in its private storage. The Android app tells Android not to include any of it in cloud backups or in a transfer to another phone, so on a new phone you sign in again. Uninstalling the app removes the copy on the phone.
 
 ## What the app does not do
 
