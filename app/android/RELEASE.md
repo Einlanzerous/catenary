@@ -38,6 +38,14 @@ rm upload-keystore.b64 store-password
 
 Keep `upload-keystore.jks` somewhere backed up.
 
+The build also needs the Firebase client config, or the released app has push off. It is the `catenary-service` project's combined `google-services.json`, the one naming both `dev.dodson.catenary` and `dev.dodson.catenary.dev` (Firebase console → Project settings → Your apps). It ships inside every APK, so it is not a secret in the strict sense; it goes the same way to stay out of the repository.
+
+```sh
+base64 -w0 google-services.json | signet set --project catenary --name GOOGLE_SERVICES_JSON_BASE64
+signet target add --secret catenary/GOOGLE_SERVICES_JSON_BASE64 --gh-repo Einlanzerous/catenary
+signet sync --secret catenary/GOOGLE_SERVICES_JSON_BASE64
+```
+
 ## 3 · Create the app in the Play Console
 
 In <https://play.google.com/console>: **Create app** — name *Catenary*, app, free. Then under **Testing → Internal testing → Testers**, create or pick an email list with the testers in it.
@@ -56,13 +64,12 @@ gh run download -R Einlanzerous/catenary -n catenary-vX.Y.Z-aab -D ~/Downloads/c
 
 ## 5 · Automatic uploads
 
-Give a Play service account permission to release this app to testing tracks (**Users and permissions → Invite new users**, the service account's address, app *Catenary*, *Release apps to testing tracks*). The account Argosy and Lyceum use will do; otherwise create one in Google Cloud with the *Google Play Android Developer API* enabled, and download a JSON key.
+Give a Play service account permission to release this app to testing tracks (**Users and permissions → Invite new users**, the service account's address, app *Catenary*, *Release apps to testing tracks*). Use the account Argosy and Lyceum use, `construct-server@zero-gravity-industries.iam.gserviceaccount.com`. Its key is in `~/construct-server/creds/` and is shared, so leave the file where it is.
 
 ```sh
-signet set --project catenary --name PLAY_SERVICE_ACCOUNT_JSON < service-account.json
+signet set --project catenary --name PLAY_SERVICE_ACCOUNT_JSON < ~/construct-server/creds/zero-gravity-industries-<id>.json
 signet target add --secret catenary/PLAY_SERVICE_ACCOUNT_JSON --gh-repo Einlanzerous/catenary
 signet sync --secret catenary/PLAY_SERVICE_ACCOUNT_JSON
-rm service-account.json
 ```
 
-From then on every release tag reaches the track with no further steps. While the app is still a draft in the console, the API refuses a completed release, so do step 4 first.
+From then on every release tag reaches the track with no further steps. While the app is still a draft in the console, the API refuses a completed release, so do step 4 first. If an upload still fails with *Only releases with status draft may be created on draft app*, finish the setup tasks on the app's dashboard; the privacy policy they ask for is [`PRIVACY.md`](../../PRIVACY.md).
