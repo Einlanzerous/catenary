@@ -1,0 +1,33 @@
+# Catenary — Privacy Policy
+
+_Last updated: 2026-12-27_
+
+Catenary is a chat client for a self-hosted server. It does nothing until you connect it to a server that you, or someone you know, runs. The developer of the app does not operate a public service and receives no data from the app.
+
+## Data the app sends to your server
+
+The messages, photos and voice notes you send, your read position, the name you give the device, and a sign-in credential go to the server whose address you enter, and nowhere else except as described under Notifications. The person who runs that server can read what is stored on it: Catenary does not offer end-to-end encryption. How long it is kept, and how to have it deleted, is up to them.
+
+## Notifications
+
+If your server has notifications turned on, the app registers with Google's Firebase Cloud Messaging. Google assigns the app an identifier, which the app gives to your server. When there is something new, your server asks Google to wake the app. That request carries no message text, sender, conversation or count; the app then fetches the message from your server directly. Google handles the identifier under its own [privacy policy](https://policies.google.com/privacy).
+
+## Data stored on your device
+
+The app keeps your server's address, your sign-in credential and a copy of your conversations in its private storage. Depending on your phone's settings, Android may include an app's storage in your own device backup. Uninstalling the app removes the copy on the phone.
+
+## What the app does not do
+
+There are no analytics, no advertising and no tracking.
+
+## Children
+
+The app is not directed at children.
+
+## Changes
+
+Updates to this policy are posted at this address.
+
+## Contact
+
+Open an issue at <https://github.com/Einlanzerous/catenary/issues>.
