@@ -1,6 +1,6 @@
 # Catenary — Privacy Policy
 
-_Last updated: 2026-12-27_
+_Last updated: 2026-12-28_
 
 Catenary is a chat client for a self-hosted server. It shows nothing until you connect it to a server that you, or someone you know, runs. The developer of the app does not operate a public service and receives no data from the app.
 
