@@ -115,3 +115,19 @@ jobs:
             echo "::error::RECORD_AUDIO is in the merged manifest while voiceSendEnabled is false (CANT-327)"
             exit 1
           fi
+
+      # CANT-421: app data stays out of cloud backup and device transfer. This
+      # reads the MERGED manifests, the release one included, because release
+      # is what people install. Processing a manifest needs no upload key, so
+      # preReleaseBuild, which refuses to run without one, is excluded. The
+      # rules file itself is test/manifest_test.dart's.
+      - name: merged manifests keep app data out of backups
+        run: |
+          (cd android && ./gradlew :app:processReleaseManifest -x :app:preReleaseBuild)
+          for variant in debug release; do
+            merged=build/app/intermediates/merged_manifests/$variant/process${variant^}Manifest/AndroidManifest.xml
+            test -f "$merged" || { echo "::error::merged manifest not found at $merged"; exit 1; }
+            for want in 'android:allowBackup="false"' 'android:dataExtractionRules="@xml/data_extraction_rules"'; do
+              grep -qF "$want" "$merged" || { echo "::error::the merged $variant manifest lacks $want (CANT-421)"; exit 1; }
+            done
+          done

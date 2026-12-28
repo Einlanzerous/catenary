@@ -4,6 +4,9 @@
 // `usesCleartextTraffic` is in the debug and profile manifests and nowhere in
 // the main one. The other half of the rule, that a release build refuses every
 // http:// address, is address_test.dart's.
+//
+// And CANT-421's backup rule: nothing the app stores is copied off the phone by
+// Android's cloud backup or a device-to-device transfer.
 
 import 'dart:io';
 
@@ -27,7 +30,66 @@ final _stripsRecordAudio = RegExp(
 bool manifestMatchesGate(String source, {required bool voiceEnabled}) =>
     _stripsRecordAudio.hasMatch(source) == !voiceEnabled;
 
+final _backupOff = RegExp(r'''<application\b[^>]*\bandroid:allowBackup\s*=\s*"false"''');
+
+final _namesRules = RegExp(r'''<application\b[^>]*\bandroid:dataExtractionRules\s*=\s*"@xml/data_extraction_rules"''');
+
+/// Every place Android's backup can copy from, per the Auto Backup guide.
+const _backupDomains = {
+  'root',
+  'file',
+  'database',
+  'sharedpref',
+  'external',
+  'device_root',
+  'device_file',
+  'device_database',
+  'device_sharedpref',
+};
+
+/// Whether `section` of a data-extraction-rules file excludes the whole of
+/// every domain and includes nothing. A missing section is Android's "copy
+/// everything", so it is false.
+bool excludesEverything(String rules, String section) {
+  final source = rules.replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
+  final body = RegExp('<$section\\b[^>]*>(.*?)</$section>', dotAll: true).firstMatch(source)?.group(1);
+  if (body == null || body.contains('<include')) return false;
+  final excluded = RegExp(r'<exclude\s+domain="([a-z_]+)"\s+path="\."\s*/>').allMatches(body).map((m) => m.group(1)).toSet();
+  return excluded.containsAll(_backupDomains);
+}
+
 void main() {
+  group('backup', () {
+    String rules() => File('android/app/src/main/res/xml/data_extraction_rules.xml').readAsStringSync();
+
+    test('the main manifest turns backup off and names the extraction rules', () {
+      expect(_backupOff.hasMatch(manifest('main')), isTrue);
+      expect(_namesRules.hasMatch(manifest('main')), isTrue);
+    });
+
+    for (final section in ['cloud-backup', 'device-transfer']) {
+      test('$section excludes every domain', () {
+        expect(excludesEverything(rules(), section), isTrue);
+      });
+
+      test('the rule refuses a $section that would copy something', () {
+        final start = rules().indexOf('<$section>');
+        final end = rules().indexOf('</$section>');
+        String planted(String Function(String) edit) => rules().replaceRange(start, end, edit(rules().substring(start, end)));
+
+        final missingDomain = planted((s) => s.replaceFirst('<exclude domain="file" path="."/>', ''));
+        final narrowed = planted((s) => s.replaceFirst('domain="file" path="."', 'domain="file" path="cache"'));
+        final included = planted((s) => '$s<include domain="file" path="."/>');
+        final commented = planted((s) => s.replaceFirst('<exclude domain="file" path="."/>', '<!-- <exclude domain="file" path="."/> -->'));
+        final absent = rules().replaceRange(start, end + '</$section>'.length, '');
+        for (final source in [missingDomain, narrowed, included, commented, absent]) {
+          expect(source, isNot(rules()));
+          expect(excludesEverything(source, section), isFalse);
+        }
+      });
+    }
+  });
+
   test('the main manifest does not mention usesCleartextTraffic', () {
     expect(mentionsCleartext(manifest('main')), isFalse,
         reason: 'a release build is built from the main manifest alone, and it must not allow cleartext');

@@ -11,7 +11,15 @@
          voiceSendEnabled move apart; that CI step fails if this line goes and
          the step stays. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
+    <!-- CANT-421: nothing the app stores leaves the phone by way of Android's
+         backup. allowBackup="false" covers Android 11 and lower, and cloud
+         backup on every version. It does not stop a device-to-device transfer
+         on Android 12 and higher, so dataExtractionRules excludes everything
+         from that too. test/manifest_test.dart holds this file and the rules,
+         and .github/workflows/app.yml holds the merged manifests. -->
     <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="${appLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

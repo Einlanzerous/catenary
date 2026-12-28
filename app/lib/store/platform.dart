@@ -19,9 +19,10 @@ import 'push.dart';
 import 'session.dart';
 import 'voice.dart';
 
-/// The application-support directory: private to the app, backed up by
-/// nothing the app does not ask for, and the same on every launch. It holds
-/// both databases, the lock files and the address.
+/// The application-support directory: private to the app and the same on every
+/// launch. It holds both databases, the lock files and the address. On Android
+/// it is kept out of cloud backup and device-to-device transfer by the
+/// manifest, not by where it is (CANT-421).
 Future<String> supportDirectory() async => (await getApplicationSupportDirectory()).path;
 
 /// A `Lifecycle` over the two things a device knows. `visible` and `hidden`
