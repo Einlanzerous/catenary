@@ -43,6 +43,12 @@ abstract interface class CatchUpHost {
   /// CANT-129's hold predicate: true withholds this `/sync`.
   Future<bool> withholdSync();
 
+  /// The token that hold's wait is waiting to get rid of.
+  String? get refusedMark;
+
+  /// CANT-368: whether a wait carrying [waiting] is over.
+  bool pairWaitOver(String? waiting);
+
   /// Drains the journal's write queue, then reads the committed cursor and
   /// the epoch (the wipe count) a request is issued in.
   Future<({int? cursor, int epoch})> settled();
@@ -69,6 +75,16 @@ final class CatchUp {
   var _from0 = false;
   var _inPass = false;
   void Function()? _kick;
+
+  /// The refused hold's wait, while there is one: what it carries and how to
+  /// end it. No other sleep of this loop carries a token.
+  ({String token, void Function() end})? _refusedWait;
+
+  /// The held access token changed.
+  void pairChanged() {
+    final w = _refusedWait;
+    if (w != null && _host.pairWaitOver(w.token)) w.end();
+  }
 
   /// A trigger. Withheld sources are the transport's to decide, not this.
   void trigger() {
@@ -104,9 +120,11 @@ final class CatchUp {
       }
       // CANT-129: one `/sync` per refresh hold, and this loop owns it.
       if (await h.withholdSync()) {
+        final marked = h.refusedMark;
+        if (marked == null) continue; // retired since the check
         h.stats.syncsWithheld++;
         h.notify();
-        await _sleep(h.backoffMaxMs, false, alive);
+        await _sleep(h.backoffMaxMs, false, alive, marked);
         continue;
       }
       try {
@@ -172,7 +190,8 @@ final class CatchUp {
 
   /// Waits `ms`, or — when `onTrigger` — until the next trigger, whichever is
   /// first: a new trigger retries at once.
-  Future<void> _sleep(num ms, bool onTrigger, bool Function() alive) {
+  Future<void> _sleep(num ms, bool onTrigger, bool Function() alive, [String? waiting]) {
+    if (waiting != null && _host.pairWaitOver(waiting)) return Future.value();
     final c = Completer<void>();
     Object? handle;
     late final void Function() onKick;
@@ -180,6 +199,7 @@ final class CatchUp {
       if (c.isCompleted) return;
       _host.timers.clearTimeout(handle);
       if (_kick == onKick) _kick = null;
+      if (waiting != null) _refusedWait = null;
       c.complete();
     }
 
@@ -193,6 +213,7 @@ final class CatchUp {
     };
     handle = _host.timers.setTimeout(done, ms);
     _kick = onKick;
+    if (waiting != null) _refusedWait = (token: waiting, end: done);
     return c.future;
   }
 }

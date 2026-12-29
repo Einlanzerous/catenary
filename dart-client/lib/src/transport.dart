@@ -27,6 +27,7 @@ import 'package:catenary_wire/catenary_wire.dart';
 import 'backoff.dart';
 import 'backoff.dart' as backoff show backoffMaxMs, backoffMinMs;
 import 'catchup.dart';
+import 'pairchange.dart';
 import 'closes.dart';
 import 'credential.dart';
 import 'faults.dart';
@@ -213,7 +214,7 @@ final class SendInFlight implements Exception {
 
 Transport createTransport(TransportConfig cfg) => _SocketTransport(cfg);
 
-enum _DialWaitResult { elapsed, early, retryNow, stopped }
+enum _DialWaitResult { elapsed, early, retryNow, pairChanged, stopped }
 
 /// A session's end, with what the session loop needs beyond the public fact.
 final class _DialEnd extends SessionEnd {
@@ -254,9 +255,14 @@ final class _Session {
 }
 
 final class _DialWait {
-  _DialWait(this.atMax);
+  _DialWait(this.atMax, this.waiting);
 
   final bool atMax;
+
+  /// The token the wait is waiting to get rid of (CANT-368): a dial's that
+  /// never opened, or the refused one for the refused poll. Null for every
+  /// other wait, `error{internal}`'s included.
+  final String? waiting;
   late final void Function(_DialWaitResult r) resolve;
 }
 
@@ -350,6 +356,9 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
   var _attempt = 0;
   num? _nextDialAt;
   _DialWait? _dialWait;
+
+  /// The token the last dial presented; null when it got no socket to present on.
+  String? _presented;
   int? _lastEarlyDialAt;
   int? _lastPolicyAt;
 
@@ -512,9 +521,11 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
       // cadence, counted, not logged per poll.
       if (await _cred.withholdDial()) {
         if (!_alive(run)) break;
+        final marked = _cred.refusedMark;
+        if (marked == null) continue; // retired since the check
         stats.dialsWithheld++;
         notify();
-        if (await _dialWaitFor(backoffMaxMs, true) == _DialWaitResult.stopped) break;
+        if (await _dialWaitFor(backoffMaxMs, true, marked) == _DialWaitResult.stopped) break;
         continue;
       }
       // The proactive refresh, bounded by CANT-127. Held: a no-op.
@@ -554,24 +565,52 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
         'opened': end.opened,
         'backoff_ms': wait.round(),
       });
-      final r = await _dialWaitFor(wait, atMax);
+      final r = await _dialWaitFor(wait, atMax, end.opened ? null : _presented);
       if (r == _DialWaitResult.stopped) break;
       if (r == _DialWaitResult.retryNow) {
         backoff = backoffMinMs;
         _attempt = 0;
       } else if (!stable) {
-        // An early dial takes the pending dial's place and advances the ramp
+        // An early dial, a changed pair's included, takes the pending dial's place and advances the ramp
         // as any failed dial does: it never resets it.
         backoff = advance(backoff, backoffMaxMs);
       }
     }
   }
 
-  /// Waits for the next dial: the backoff, a wake signal's early dial, or
-  /// `retryNow()`.
-  Future<_DialWaitResult> _dialWaitFor(num ms, bool atMax) {
+  /// CANT-368 ruling 2, asked of one wait now.
+  @override
+  bool pairWaitOver(String? waiting) {
+    final held = _cred.heldToken;
+    return held != null && waitEnds(socketOpen: _conn != null, waitingToken: waiting, heldToken: held);
+  }
+
+  /// A rotation this context learned of. Every pending wait is judged here,
+  /// before any of them resumes.
+  @override
+  void pairChanged() {
+    final dial = _dialWait;
+    if (dial != null && pairWaitOver(dial.waiting)) {
+      stats.dialsOnPairChange++;
+      dial.resolve(_DialWaitResult.pairChanged);
+    }
+    _catchup.pairChanged();
+  }
+
+  @override
+  String? get refusedMark => _cred.refusedMark;
+
+  /// Waits for the next dial: the backoff, a wake signal's early dial,
+  /// `retryNow()`, or a changed pair.
+  Future<_DialWaitResult> _dialWaitFor(num ms, bool atMax, String? waiting) {
+    // Already over on entry: the pair rotated while the dial was in flight.
+    if (pairWaitOver(waiting)) {
+      stats.dialsOnPairChange++;
+      notify();
+      return Future.value(_DialWaitResult.pairChanged);
+    }
     final done = Completer<_DialWaitResult>();
-    final w = _DialWait(atMax);
+    final w = _DialWait(atMax, waiting);
     Object? handle;
     w.resolve = (r) {
       if (!identical(_dialWait, w)) return;
@@ -590,6 +629,7 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
 
   /// One socket, from dial to close (Go's `session`).
   Future<_DialEnd> _dial(int run) {
+    _presented = null;
     final done = Completer<_DialEnd>();
     void failed(String? why) {
       _connecting = false;
@@ -620,6 +660,7 @@ final class _SocketTransport implements Transport, HeartbeatHost, CatchUpHost, C
 
   void _openSocket(Credential cred, void Function(_DialEnd) resolve, void Function(String) failed) {
     _selfUserId = cred.userId;
+    _presented = cred.accessToken;
     final WebSocketLike ws;
     try {
       ws = _connect(_wsUrl, [subprotocolV1, tokenSubprotocolPrefix + cred.accessToken]);
