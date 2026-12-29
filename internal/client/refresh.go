@@ -228,6 +228,8 @@ func (c *Client) refresh(ctx context.Context, stillNeeded func(held Credential) 
 		c.mu.Lock()
 		c.stats.RefreshesSkipped++
 		c.mu.Unlock()
+		// Somebody else may have rotated the pair; the rule asks for itself.
+		c.noteRotation()
 		return nil
 	case refreshHeld:
 		return errRefreshHeld
@@ -238,6 +240,7 @@ func (c *Client) refresh(ctx context.Context, stillNeeded func(held Credential) 
 		c.mu.Lock()
 		c.stats.RefreshesSkipped++
 		c.mu.Unlock()
+		c.noteRotation()
 		return nil
 	}
 	if errors.Is(err, errUnauthorized) {
@@ -281,6 +284,7 @@ func (c *Client) refused(presented Credential, err error) error {
 		c.mu.Lock()
 		c.stats.RefreshesSkipped++
 		c.mu.Unlock()
+		c.noteRotation()
 		return nil
 	}
 	c.mu.Lock()

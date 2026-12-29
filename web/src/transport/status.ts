@@ -53,6 +53,8 @@ export interface Stats {
    *  Counted, never logged per attempt. */
   dialsWithheld: number
   syncsWithheld: number
+  /** Dial waits skipped or ended because the pair changed (CANT-368). */
+  dialsOnPairChange: number
   /** Message events that were not a frame: a `WireFormatError`, text
    *  `JSON.parse` refuses, or a binary message. */
   undecodable: number
@@ -121,7 +123,7 @@ export function emptyStats(): Stats {
     dials: 0, dialErrors: 0, readys: 0, resyncs: 0, discards: 0, liveFrames: 0, pages: 0,
     syncErrors: 0, syncsBeforeReady: 0, pingsSent: 0, pongsReceived: 0, heartbeatSevers: 0,
     refreshes: 0, refreshesSkipped: 0, refreshErrors: 0, refreshWalkBacks: 0, chainLength: 0,
-    refreshesHeldUnreachable: 0, refreshesHeldBackoff: 0, dialsWithheld: 0, syncsWithheld: 0,
+    refreshesHeldUnreachable: 0, refreshesHeldBackoff: 0, dialsWithheld: 0, syncsWithheld: 0, dialsOnPairChange: 0,
     undecodable: 0, lastRttMs: 0, lastClose: '', closeStatuses: {}, introductionDiscards: 0,
   }
 }

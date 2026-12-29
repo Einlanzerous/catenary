@@ -37,7 +37,7 @@ import 'package:catenary_wire/catenary_wire.dart';
 /// Every kind in the file, in the order web/decisions.ts lists them.
 const kinds = [
   'close', 'threshold', 'due', 'delay', 'stamp', 'gate', 'hold', 'refused_hold', 'chain',
-  'backoff_reset', 'backoff_draw', 'backoff_jitter', 'backoff_advance', //
+  'backoff_reset', 'backoff_draw', 'backoff_jitter', 'backoff_advance', 'wait_ends', //
 ];
 
 /// The kinds whose rule this package does not have yet. EMPTY, and it stays in
@@ -183,6 +183,19 @@ String? pure(Json c, [CloseFns fns = shippedClose]) {
       only(i, 'in', ['nominal_ms', 'max_ms']);
       only(w, 'want', ['next_ms']);
       return same('next_ms', advance(required(i, 'nominal_ms') as num, required(i, 'max_ms') as num), required(w, 'next_ms'));
+    // CANT-368 ruling 2.
+    case 'wait_ends':
+      only(i, 'in', ['socket_open', 'waiting_token', 'held_token']);
+      only(w, 'want', ['ends']);
+      return same(
+        'ends',
+        waitEnds(
+          socketOpen: required(i, 'socket_open') as bool,
+          waitingToken: required(i, 'waiting_token') as String?,
+          heldToken: required(i, 'held_token') as String,
+        ),
+        required(w, 'ends'),
+      );
   }
   return 'unknown kind ${c['kind']}';
 }

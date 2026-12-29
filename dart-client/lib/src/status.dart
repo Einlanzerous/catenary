@@ -40,6 +40,7 @@ final class Stats {
         refreshesHeldBackoff = s.refreshesHeldBackoff,
         dialsWithheld = s.dialsWithheld,
         syncsWithheld = s.syncsWithheld,
+        dialsOnPairChange = s.dialsOnPairChange,
         undecodable = s.undecodable,
         lastRttMs = s.lastRttMs,
         lastClose = s.lastClose,
@@ -92,6 +93,9 @@ final class Stats {
   int dialsWithheld = 0;
   int syncsWithheld = 0;
 
+  /// Dial waits skipped or ended because the pair changed (CANT-368).
+  int dialsOnPairChange = 0;
+
   /// Message events that were not a frame: one the generated decoder refuses,
   /// text that is not JSON, or a binary message.
   int undecodable = 0;
@@ -128,6 +132,7 @@ final class Stats {
         'refreshesHeldBackoff': refreshesHeldBackoff,
         'dialsWithheld': dialsWithheld,
         'syncsWithheld': syncsWithheld,
+        'dialsOnPairChange': dialsOnPairChange,
         'undecodable': undecodable,
         'lastRttMs': lastRttMs,
         'lastClose': lastClose,

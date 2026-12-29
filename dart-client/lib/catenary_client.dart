@@ -30,6 +30,7 @@ export 'src/outbox/projection.dart';
 export 'src/outbox/store.dart';
 export 'src/outbox/transport_adapter.dart';
 export 'src/outbox/types.dart';
+export 'src/pairchange.dart';
 export 'src/project.dart';
 export 'src/push_api.dart';
 export 'src/refresh.dart';

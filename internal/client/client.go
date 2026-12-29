@@ -386,9 +386,13 @@ type Stats struct {
 	// exists at all.
 	DialsWithheld int
 	SyncsWithheld int
-	Undecodable   int
-	LastRTT       time.Duration
-	LastClose     string
+	// DialsOnPairChange counts the dial waits CANT-368's rule skipped or ended
+	// because the pair changed: a backoff after a dial that never opened, or
+	// CANT-129's refused dial poll. The catch-up loop's sleep is not counted.
+	DialsOnPairChange int
+	Undecodable       int
+	LastRTT           time.Duration
+	LastClose         string
 
 	// CloseStatuses counts how each session this client HELD has ended —
 	// a session that actually opened a socket, whether or not it reached
@@ -520,6 +524,8 @@ type Client struct {
 	// first /sync rather than reading a value three clients would have to keep
 	// consistent with the pair.
 	refusedToken string
+	// pairWaits is every pending wait CANT-368's rule may end (pairchange.go).
+	pairWaits map[*pairWait]struct{}
 
 	nmu     sync.Mutex
 	changed chan struct{}
@@ -570,6 +576,7 @@ func New(cfg Config) (*Client, error) {
 		wake:       make(chan struct{}, 1),
 		waiters:    map[wire.Uuid]chan sendResult{},
 		changed:    make(chan struct{}),
+		pairWaits:  map[*pairWait]struct{}{},
 	}
 	if c.log == nil {
 		c.log = slog.New(slog.DiscardHandler)
@@ -604,6 +611,14 @@ func (c *Client) credential() Credential {
 // rotate is Journal.Rotate behind the Kill guard: nothing a killed client had
 // in flight reaches the Journal, and a refresh response is no exception.
 func (c *Client) rotate(next Credential) error {
+	if err := c.persist(next); err != nil {
+		return err
+	}
+	c.noteRotation()
+	return nil
+}
+
+func (c *Client) persist(next Credential) error {
 	c.j.mu.Lock()
 	defer c.j.mu.Unlock()
 	if c.killed.Load() {
@@ -693,7 +708,8 @@ func (c *Client) Run(ctx context.Context) error {
 		c.notify()
 
 		c.readyAt = time.Time{}
-		opened, readied, preceding, err := c.session(ctx)
+		presented := c.credential().AccessToken
+		opened, readied, preceding, err := c.session(ctx, presented)
 		c.mu.Lock()
 		// RULING 3 → B'S STABILITY RULE (CANT-170), measured now, at the end:
 		// how long this session stayed ready, against the interval its own
@@ -754,7 +770,17 @@ func (c *Client) Run(ctx context.Context) error {
 			wait = jitteredWait(backoff, c.draw())
 		}
 		c.log.Info("session ended; reconnecting", "error", err, "backoff", wait)
-		c.sleep(ctx, wait)
+		// CANT-368 RULING 2: ONLY A DIAL THAT NEVER OPENED CARRIES A TOKEN, the
+		// one it presented. A session that opened keeps its jittered wait
+		// whether or not the pair rotated while it was up, so a server restart
+		// does not have rotated clients redial at once.
+		waiting := ""
+		if !opened {
+			waiting = presented
+		}
+		if c.unlessPairChanges(ctx, waiting, func(wctx context.Context) { c.sleep(wctx, wait) }) {
+			c.countDialOnPairChange()
+		}
 		if !stable {
 			backoff = advance(backoff, c.backoffMax)
 		}
@@ -1022,7 +1048,7 @@ func (c *Client) wakeCatchUp() {
 // status at all (Stats.DialErrors already counts it, and CANT-27's review
 // found it double-counted into CloseStatuses' -1 bucket before this).
 // readied reports whether it got as far as `ready`.
-func (c *Client) session(ctx context.Context) (opened, readied bool, preceding *wire.ServerError, err error) {
+func (c *Client) session(ctx context.Context, accessToken string) (opened, readied bool, preceding *wire.ServerError, err error) {
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	// HTTPHeader RIDES ON THE UPGRADE REQUEST ITSELF (CANT-109): a nil map
 	// here is safe — coder/websocket substitutes an empty http.Header before
@@ -1031,7 +1057,7 @@ func (c *Client) session(ctx context.Context) (opened, readied bool, preceding *
 	conn, resp, err := websocket.Dial(dctx, c.wsURL, &websocket.DialOptions{
 		HTTPClient:   c.http,
 		HTTPHeader:   c.cfg.ExtraHeaders,
-		Subprotocols: []string{subprotocolV1, tokenSubprotocolPrefix + c.credential().AccessToken},
+		Subprotocols: []string{subprotocolV1, tokenSubprotocolPrefix + accessToken},
 	})
 	cancel()
 	if err != nil {

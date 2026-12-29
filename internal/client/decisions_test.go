@@ -57,7 +57,7 @@ const decisionsFile = "testdata/decisions.json"
 // nothing, and would read as coverage.
 var decisionKinds = []string{
 	"close", "threshold", "due", "delay", "stamp", "gate", "hold", "refused_hold", "chain",
-	"backoff_reset", "backoff_draw", "backoff_jitter", "backoff_advance",
+	"backoff_reset", "backoff_draw", "backoff_jitter", "backoff_advance", "wait_ends",
 }
 
 type decisionCase struct {
@@ -115,6 +115,8 @@ type decisions struct {
 	draw    func([4]byte) float64
 	jitter  func(nominal time.Duration, unit float64) time.Duration
 	advance func(nominal, ceiling time.Duration) time.Duration
+	// CANT-368 ruling 2.
+	ends func(socketOpen bool, waiting, held string) bool
 	// faults is what the chain transcripts' client runs with.
 	faults Faults
 	// decode is what a close case's `preceding` goes through: the decoder the
@@ -138,6 +140,7 @@ var reference = decisions{
 	draw:      unitFromBytes,
 	jitter:    jitteredWait,
 	advance:   advance,
+	ends:      waitEnds,
 	decode:    wire.DecodeServerFrameAsClient,
 }
 
@@ -386,6 +389,24 @@ func (d decisions) run(c decisionCase) error {
 			return fmt.Errorf("after %d ms (ceiling %d ms) comes %s, want %s", in.NominalMs, in.MaxMs, got, w)
 		}
 		return nil
+
+	case "wait_ends":
+		var in struct {
+			SocketOpen bool    `json:"socket_open"`
+			Waiting    *string `json:"waiting_token"`
+			Held       string  `json:"held_token"`
+		}
+		var want struct {
+			Ends *bool `json:"ends"`
+		}
+		if err := parseCase(c, &in, &want); err != nil {
+			return err
+		}
+		waiting := "" // a wait that carries none
+		if in.Waiting != nil {
+			waiting = *in.Waiting
+		}
+		return same("ends", d.ends(in.SocketOpen, waiting, in.Held), want.Ends)
 	}
 	return fmt.Errorf("unknown kind %q", c.Kind)
 }
@@ -553,6 +574,15 @@ func TestTheDecisionVectorsHaveTeeth(t *testing.T) {
 		})},
 		{"advance has no ceiling", "backoff_advance", "backoff_advance_is_capped_at_the_ceiling", with(func(d *decisions) {
 			d.advance = func(nominal, _ time.Duration) time.Duration { return nominal * 2 }
+		})},
+		{"waitEnds ignores an open socket", "wait_ends", "wait_ends_not_while_a_socket_is_open", with(func(d *decisions) {
+			d.ends = func(_ bool, waiting, held string) bool { return waiting != "" && held != waiting }
+		})},
+		{"waitEnds ends a wait that carries no token", "wait_ends", "wait_ends_not_for_a_wait_that_carries_no_token", with(func(d *decisions) {
+			d.ends = func(socketOpen bool, waiting, held string) bool { return !socketOpen && held != waiting }
+		})},
+		{"waitEnds ends whatever the held token is", "wait_ends", "wait_ends_not_while_the_waiting_token_is_still_held", with(func(d *decisions) {
+			d.ends = func(socketOpen bool, waiting, _ string) bool { return !socketOpen && waiting != "" }
 		})},
 		{"Faults{NoChain}: a proposal minted and forgotten", "chain", "chain_a_newest_first_then_one_step_back_reusing_the_original_proposal",
 			with(func(d *decisions) { d.faults = Faults{NoChain: true} })},

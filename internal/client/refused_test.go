@@ -98,6 +98,10 @@ type hop struct {
 	dropFirst map[string]int
 	sent      []request
 	frozen    bool
+	// until, when set, is where simulated time stops. A script that ends at a
+	// fixed simulated time sends a fixed number of requests; one that is stopped
+	// whenever the test notices that the time has passed does not.
+	until time.Time
 	// stamped, when set, times a /refresh by the `last_sent_at` its link was
 	// written with rather than by when it reached the transport. Set before Run
 	// and never after. See TestItRecoversFromAClosedGateWithNoInput for why.
@@ -154,11 +158,15 @@ func (h *hop) RoundTrip(r *http.Request) (*http.Response, error) {
 // request went out cannot be spoiled by the hold ending inside it.
 func (h *hop) charge(d time.Duration) {
 	h.mu.Lock()
-	frozen := h.frozen
-	h.mu.Unlock()
-	if !frozen {
-		h.clk.add(d)
+	defer h.mu.Unlock()
+	if h.frozen {
+		return
 	}
+	// Under mu, so two goroutines charging at once cannot step past `until`.
+	if !h.until.IsZero() {
+		d = min(d, h.until.Sub(h.clk.now()))
+	}
+	h.clk.add(d)
 }
 
 func (h *hop) freeze(still bool) {
