@@ -1631,12 +1631,17 @@ export function encodeSyncResponse(v: SyncResponse): Record<string, unknown> {
 //
 // CANT-28. Every refusal of it answers identically — unknown token, expired, already
 // redeemed, deactivated account — so that a prober learns nothing from the response
-// about which of those it hit. The log distinguishes all four.
+// about which of those it hit. A server that issues tokens to signed-in devices
+// (`DeviceEnrollmentResponse`) MUST also refuse one whose minting device has since
+// been revoked, with that same answer (CANT-366). The log distinguishes the causes.
 export interface EnrollRequest {
-  // The bootstrap credential, issued by Purser's Provision and redeemable exactly once.
-  // R6: at provisioning time the person has zero devices, so this is the only credential
-  // that can exist — and it is one string, which is what lets Purser stay out of the
-  // device model entirely.
+  // The bootstrap credential, redeemable exactly once. It is issued through the
+  // provisioning surface (Purser's Provision, or a host command) — R6: at provisioning
+  // time the person has zero devices, so this is the only credential that can exist —
+  // and it is one string, which is what lets Purser stay out of the device model
+  // entirely. A server that offers `POST /devices/enrollment` also issues one to a
+  // signed-in person adding a device (`DeviceEnrollmentResponse.enrollment_token`); it
+  // is redeemed the same way.
   enrollmentToken: Token
   // What this install should be called in the device list. A revocation list is unusable
   // if the rows do not say which phone they are, which is why `devices.name` is NOT NULL
@@ -1899,6 +1904,13 @@ export interface Device {
   // simply a fresh `GET /devices`. A client must not treat a stale value as a claim that
   // the device is idle.
   lastSeenAt?: Timestamp
+  // The `id` of the device that asked for the token this device enrolled with, through
+  // `POST /devices/enrollment`. It is a device on the same account, so it is in the same
+  // list, revoked ones included. Fixed at enrollment. ABSENT for a device enrolled with
+  // a token from the provisioning surface or a host command, for one enrolled before the
+  // server recorded this, and from a server that does not record it, so absence says
+  // nothing about who enrolled the device and a client draws nothing for it (CANT-366).
+  addedBy?: Uuid
 }
 
 export function decodeDevice(v: unknown, p = "Device"): Device {
@@ -1911,6 +1923,7 @@ export function decodeDevice(v: unknown, p = "Device"): Device {
     kind: o["kind"] === undefined || o["kind"] === null ? undefined : asDeviceKind(o["kind"], `${p}.kind`),
     client: o["client"] === undefined || o["client"] === null ? undefined : asStr(o["client"], `${p}.client`),
     lastSeenAt: o["last_seen_at"] === undefined || o["last_seen_at"] === null ? undefined : asTimestamp(o["last_seen_at"], `${p}.last_seen_at`),
+    addedBy: o["added_by"] === undefined || o["added_by"] === null ? undefined : asUuid(o["added_by"], `${p}.added_by`),
   }
 }
 
@@ -1923,6 +1936,7 @@ export function encodeDevice(v: Device): Record<string, unknown> {
     "kind": v.kind === undefined ? undefined : v.kind,
     "client": v.client === undefined ? undefined : v.client,
     "last_seen_at": v.lastSeenAt === undefined ? undefined : v.lastSeenAt,
+    "added_by": v.addedBy === undefined ? undefined : v.addedBy,
   })
 }
 
@@ -1936,18 +1950,76 @@ export interface DeviceListResponse {
   // another account's: this is a self-service surface and the caller's identity comes
   // from the credential, never from anything in the request.
   devices: Device[]
+  // True when this server would let this caller mint a token with `POST
+  // /devices/enrollment`. ABSENT or false means no, which is what a server without the
+  // route, or with it switched off, answers by omitting the field. A client offers an
+  // add-a-device control only when this is true, and MUST NOT call that route to find
+  // out, because a call that succeeds mints a real token and replaces any unused one. It
+  // takes the value from each list it reads, so a later list that omits it withdraws an
+  // earlier true; nothing re-emits it over the socket and `/sync` does not carry it
+  // (CANT-366).
+  canAddDevice?: boolean
 }
 
 export function decodeDeviceListResponse(v: unknown, p = "DeviceListResponse"): DeviceListResponse {
   const o = asObj(v, p)
   return {
     devices: o["devices"] === undefined || o["devices"] === null ? bad(`${p}.devices`, 'required field is missing') : asArray(o["devices"], `${p}.devices`).map((x, i) => decodeDevice(x, `${p}.devices[${i}]`)),
+    canAddDevice: o["can_add_device"] === undefined || o["can_add_device"] === null ? undefined : asBool(o["can_add_device"], `${p}.can_add_device`),
   }
 }
 
 export function encodeDeviceListResponse(v: DeviceListResponse): Record<string, unknown> {
   return compact({
     "devices": v.devices.map((x) => encodeDevice(x)),
+    "can_add_device": v.canAddDevice === undefined ? undefined : v.canAddDevice,
+  })
+}
+
+// `POST /devices/enrollment` — a signed-in person asking for a token that enrolls
+// another device on their own account. CANT-366.
+//
+// THIS DEFINES THE ANSWER, NOT THAT A GIVEN SERVER OFFERS THE ROUTE.
+// `DeviceListResponse.can_add_device` is how a client learns that.
+//
+// A SERVER THAT OFFERS IT MUST take the account and the minting device from the access
+// token and nothing else, so the request has no body and cannot name another person;
+// make the token single-use; replace any unused enrollment token that person had, a
+// pending invitation included; and answer with `Cache-Control: no-store`.
+//
+// BOTH THE TOKEN AND THE LINK ARE CREDENTIALS: whoever redeems one enrolls as that
+// person. A client MUST NOT write either to storage, a log, a URL it navigates to, or
+// its outbox.
+export interface DeviceEnrollmentResponse {
+  // The new device's enrollment token, redeemed at `POST /enroll` as
+  // `EnrollRequest.enrollment_token`. Returned in this response and nowhere else: the
+  // server keeps only its hash, so a person who loses it mints another.
+  enrollmentToken: Token
+  // When the token stops being redeemable. A client renders the time left from this and
+  // never from a lifetime of its own.
+  enrollmentExpiresAt: Timestamp
+  // The same token as an invitation link, `<origin>/#enroll=<token>`, meant to be copied
+  // to the new install. `<origin>` is an `https` origin the server is configured with,
+  // never one taken from the request, because the host a browser reached the server on
+  // may not be one a phone can use. The token is in the fragment, which is not sent in
+  // an HTTP request.
+  link: string
+}
+
+export function decodeDeviceEnrollmentResponse(v: unknown, p = "DeviceEnrollmentResponse"): DeviceEnrollmentResponse {
+  const o = asObj(v, p)
+  return {
+    enrollmentToken: o["enrollment_token"] === undefined || o["enrollment_token"] === null ? bad(`${p}.enrollment_token`, 'required field is missing') : asToken(o["enrollment_token"], `${p}.enrollment_token`),
+    enrollmentExpiresAt: o["enrollment_expires_at"] === undefined || o["enrollment_expires_at"] === null ? bad(`${p}.enrollment_expires_at`, 'required field is missing') : asTimestamp(o["enrollment_expires_at"], `${p}.enrollment_expires_at`),
+    link: o["link"] === undefined || o["link"] === null ? bad(`${p}.link`, 'required field is missing') : asStr(o["link"], `${p}.link`),
+  }
+}
+
+export function encodeDeviceEnrollmentResponse(v: DeviceEnrollmentResponse): Record<string, unknown> {
+  return compact({
+    "enrollment_token": v.enrollmentToken,
+    "enrollment_expires_at": v.enrollmentExpiresAt,
+    "link": v.link,
   })
 }
 
@@ -2382,6 +2454,7 @@ export const codecs: Record<string, WireCodec> = {
   RefreshResponse: { decode: (v) => decodeRefreshResponse(v), encode: (v) => encodeRefreshResponse(v as RefreshResponse) },
   Device: { decode: (v) => decodeDevice(v), encode: (v) => encodeDevice(v as Device) },
   DeviceListResponse: { decode: (v) => decodeDeviceListResponse(v), encode: (v) => encodeDeviceListResponse(v as DeviceListResponse) },
+  DeviceEnrollmentResponse: { decode: (v) => decodeDeviceEnrollmentResponse(v), encode: (v) => encodeDeviceEnrollmentResponse(v as DeviceEnrollmentResponse) },
   DevicePatchRequest: { decode: (v) => decodeDevicePatchRequest(v), encode: (v) => encodeDevicePatchRequest(v as DevicePatchRequest) },
   DeviceRevokeOthersResponse: { decode: (v) => decodeDeviceRevokeOthersResponse(v), encode: (v) => encodeDeviceRevokeOthersResponse(v as DeviceRevokeOthersResponse) },
   ConversationMuteRequest: { decode: (v) => decodeConversationMuteRequest(v), encode: (v) => encodeConversationMuteRequest(v as ConversationMuteRequest) },

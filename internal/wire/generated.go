@@ -3160,12 +3160,17 @@ func (v *SyncResponse) decode(b []byte, p string, side decodeSide) error {
 //
 // CANT-28. Every refusal of it answers identically — unknown token, expired, already
 // redeemed, deactivated account — so that a prober learns nothing from the response
-// about which of those it hit. The log distinguishes all four.
+// about which of those it hit. A server that issues tokens to signed-in devices
+// (`DeviceEnrollmentResponse`) MUST also refuse one whose minting device has since
+// been revoked, with that same answer (CANT-366). The log distinguishes the causes.
 type EnrollRequest struct {
-	// The bootstrap credential, issued by Purser's Provision and redeemable exactly once.
-	// R6: at provisioning time the person has zero devices, so this is the only credential
-	// that can exist — and it is one string, which is what lets Purser stay out of the
-	// device model entirely.
+	// The bootstrap credential, redeemable exactly once. It is issued through the
+	// provisioning surface (Purser's Provision, or a host command) — R6: at provisioning
+	// time the person has zero devices, so this is the only credential that can exist —
+	// and it is one string, which is what lets Purser stay out of the device model
+	// entirely. A server that offers `POST /devices/enrollment` also issues one to a
+	// signed-in person adding a device (`DeviceEnrollmentResponse.enrollment_token`); it
+	// is redeemed the same way.
 	EnrollmentToken Token `json:"enrollment_token"`
 	// What this install should be called in the device list. A revocation list is unusable
 	// if the rows do not say which phone they are, which is why `devices.name` is NOT NULL
@@ -3542,6 +3547,13 @@ type Device struct {
 	// simply a fresh `GET /devices`. A client must not treat a stale value as a claim that
 	// the device is idle.
 	LastSeenAt *Timestamp `json:"last_seen_at,omitempty"`
+	// The `id` of the device that asked for the token this device enrolled with, through
+	// `POST /devices/enrollment`. It is a device on the same account, so it is in the same
+	// list, revoked ones included. Fixed at enrollment. ABSENT for a device enrolled with
+	// a token from the provisioning surface or a host command, for one enrolled before the
+	// server recorded this, and from a server that does not record it, so absence says
+	// nothing about who enrolled the device and a client draws nothing for it (CANT-366).
+	AddedBy *Uuid `json:"added_by,omitempty"`
 }
 
 // UnmarshalJSON decodes and VALIDATES a Device: required fields must be
@@ -3561,6 +3573,7 @@ func (v *Device) decode(b []byte, p string, side decodeSide) error {
 		Kind       *DeviceKind `json:"kind"`
 		Client     *string     `json:"client"`
 		LastSeenAt *Timestamp  `json:"last_seen_at"`
+		AddedBy    *Uuid       `json:"added_by"`
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return decodeErr(p, err)
@@ -3590,6 +3603,9 @@ func (v *Device) decode(b []byte, p string, side decodeSide) error {
 	if s.LastSeenAt != nil {
 		out.LastSeenAt = s.LastSeenAt
 	}
+	if s.AddedBy != nil {
+		out.AddedBy = s.AddedBy
+	}
 	if err := checkUuid(out.ID, p+".id"); err != nil {
 		return err
 	}
@@ -3613,6 +3629,11 @@ func (v *Device) decode(b []byte, p string, side decodeSide) error {
 			return err
 		}
 	}
+	if out.AddedBy != nil {
+		if err := checkUuid(*out.AddedBy, p+".added_by"); err != nil {
+			return err
+		}
+	}
 	*v = out
 	return nil
 }
@@ -3627,6 +3648,15 @@ type DeviceListResponse struct {
 	// another account's: this is a self-service surface and the caller's identity comes
 	// from the credential, never from anything in the request.
 	Devices []Device `json:"devices"`
+	// True when this server would let this caller mint a token with `POST
+	// /devices/enrollment`. ABSENT or false means no, which is what a server without the
+	// route, or with it switched off, answers by omitting the field. A client offers an
+	// add-a-device control only when this is true, and MUST NOT call that route to find
+	// out, because a call that succeeds mints a real token and replaces any unused one. It
+	// takes the value from each list it reads, so a later list that omits it withdraws an
+	// earlier true; nothing re-emits it over the socket and `/sync` does not carry it
+	// (CANT-366).
+	CanAddDevice *bool `json:"can_add_device,omitempty"`
 }
 
 // UnmarshalJSON decodes and VALIDATES a DeviceListResponse: required fields must be
@@ -3639,7 +3669,8 @@ func (v *DeviceListResponse) UnmarshalJSON(b []byte) error {
 // from rather than the outermost type, and the decode side (CANT-177).
 func (v *DeviceListResponse) decode(b []byte, p string, side decodeSide) error {
 	var s struct {
-		Devices *[]json.RawMessage `json:"devices"`
+		Devices      *[]json.RawMessage `json:"devices"`
+		CanAddDevice *bool              `json:"can_add_device"`
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return decodeErr(p, err)
@@ -3653,6 +3684,79 @@ func (v *DeviceListResponse) decode(b []byte, p string, side decodeSide) error {
 		if err := out.Devices[i].decode(raw, fmt.Sprintf("%s[%d]", p+".devices", i), side); err != nil {
 			return err
 		}
+	}
+	if s.CanAddDevice != nil {
+		out.CanAddDevice = s.CanAddDevice
+	}
+	*v = out
+	return nil
+}
+
+// `POST /devices/enrollment` — a signed-in person asking for a token that enrolls
+// another device on their own account. CANT-366.
+//
+// THIS DEFINES THE ANSWER, NOT THAT A GIVEN SERVER OFFERS THE ROUTE.
+// `DeviceListResponse.can_add_device` is how a client learns that.
+//
+// A SERVER THAT OFFERS IT MUST take the account and the minting device from the access
+// token and nothing else, so the request has no body and cannot name another person;
+// make the token single-use; replace any unused enrollment token that person had, a
+// pending invitation included; and answer with `Cache-Control: no-store`.
+//
+// BOTH THE TOKEN AND THE LINK ARE CREDENTIALS: whoever redeems one enrolls as that
+// person. A client MUST NOT write either to storage, a log, a URL it navigates to, or
+// its outbox.
+type DeviceEnrollmentResponse struct {
+	// The new device's enrollment token, redeemed at `POST /enroll` as
+	// `EnrollRequest.enrollment_token`. Returned in this response and nowhere else: the
+	// server keeps only its hash, so a person who loses it mints another.
+	EnrollmentToken Token `json:"enrollment_token"`
+	// When the token stops being redeemable. A client renders the time left from this and
+	// never from a lifetime of its own.
+	EnrollmentExpiresAt Timestamp `json:"enrollment_expires_at"`
+	// The same token as an invitation link, `<origin>/#enroll=<token>`, meant to be copied
+	// to the new install. `<origin>` is an `https` origin the server is configured with,
+	// never one taken from the request, because the host a browser reached the server on
+	// may not be one a phone can use. The token is in the fragment, which is not sent in
+	// an HTTP request.
+	Link string `json:"link"`
+}
+
+// UnmarshalJSON decodes and VALIDATES a DeviceEnrollmentResponse: required fields must be
+// present, and every constrained value is checked against the schema.
+func (v *DeviceEnrollmentResponse) UnmarshalJSON(b []byte) error {
+	return v.decode(b, "DeviceEnrollmentResponse", sideServer)
+}
+
+// decode carries the JSON path, so a nested failure names the field it came
+// from rather than the outermost type, and the decode side (CANT-177).
+func (v *DeviceEnrollmentResponse) decode(b []byte, p string, side decodeSide) error {
+	var s struct {
+		EnrollmentToken     *Token     `json:"enrollment_token"`
+		EnrollmentExpiresAt *Timestamp `json:"enrollment_expires_at"`
+		Link                *string    `json:"link"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return decodeErr(p, err)
+	}
+	var out DeviceEnrollmentResponse
+	if s.EnrollmentToken == nil {
+		return badf(p+".enrollment_token", "required field is missing")
+	}
+	out.EnrollmentToken = *s.EnrollmentToken
+	if s.EnrollmentExpiresAt == nil {
+		return badf(p+".enrollment_expires_at", "required field is missing")
+	}
+	out.EnrollmentExpiresAt = *s.EnrollmentExpiresAt
+	if s.Link == nil {
+		return badf(p+".link", "required field is missing")
+	}
+	out.Link = *s.Link
+	if err := checkToken(out.EnrollmentToken, p+".enrollment_token"); err != nil {
+		return err
+	}
+	if err := checkTimestamp(out.EnrollmentExpiresAt, p+".enrollment_expires_at"); err != nil {
+		return err
 	}
 	*v = out
 	return nil
@@ -4571,6 +4675,12 @@ func decodeNamed(name string, b []byte, side decodeSide) (any, error) {
 	case "DeviceListResponse":
 		var v DeviceListResponse
 		if err := v.decode(b, "DeviceListResponse", side); err != nil {
+			return nil, err
+		}
+		return v, nil
+	case "DeviceEnrollmentResponse":
+		var v DeviceEnrollmentResponse
+		if err := v.decode(b, "DeviceEnrollmentResponse", side); err != nil {
 			return nil, err
 		}
 		return v, nil
