@@ -648,7 +648,8 @@ func issueEnrollmentTokenTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, li
 // nothing. From then on no holder of FOR NO KEY UPDATE on that row exists, so
 // what it can still wait on is a single-device revocation or invalidateFamily,
 // neither of which ever waits on a users or enrollment_tokens row, or
-// IssueEnrollmentToken's supersede, which takes only KEY SHARE on users.
+// IssueEnrollmentToken, whose supersede takes no lock on users and whose insert
+// takes only KEY SHARE there.
 //
 // THIS REVERSES CANT-28's "NO LOCK ON users", ON PURPOSE (CANT-366). Unlocked,
 // a redemption could commit a device that an offboard's or a "sign out
