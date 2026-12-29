@@ -137,15 +137,14 @@ type Store struct {
 	personGuardFault personGuardFault
 
 	// offboardPause is called by revokeCredentialsTx between its devices write
-	// and its enrollment supersede, and it exists to drive ONE race
-	// deterministically: the redeem-during-offboard interleaving
-	// RedeemEnrollment documents as accepted (tokens.go), which CANT-134
-	// criterion 5 has to drive rather than describe. Nil in every Store the
+	// and its enrollment supersede, and it exists to hold an offboard at that one
+	// point deterministically, so that a redemption of the pending invitation
+	// can be shown waiting behind it (CANT-427). Nil in every Store the
 	// composition root builds — nothing outside this package's tests can set
 	// it — and PER STORE for collisionFault's own reason.
 	//
 	// A HOOK RATHER THAN A SLEEP OR A LUCKY GOROUTINE ORDERING. The race needs
-	// another transaction to commit at one exact point inside this one, and
+	// another transaction to start at one exact point inside this one, and
 	// the alternatives are a timing test that passes by accident and fails in
 	// CI, or staging the offboard's four writes by hand in the test — which
 	// would prove them about a copy of the code rather than about the code.

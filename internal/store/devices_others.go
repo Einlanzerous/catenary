@@ -19,9 +19,19 @@ import (
 //
 // IT IS NOT THE OFFBOARD SWEEP. revokeCredentialsTx (offboard.go, CANT-134's)
 // revokes a whole account, tokens and all, and supersedes its enrollment tokens.
-// This writes devices.revoked_at and nothing else: a live enrollment token stays
-// live, the keeper's tokens are untouched, and no credential is created or
-// redeemed.
+// This writes devices.revoked_at and nothing else: the keeper's tokens are
+// untouched, and no credential is created or redeemed. No enrollment token row
+// is written either, so a pending invitation from the provisioning surface, or
+// one the keeper minted, stays redeemable. One minted by a device revoked here
+// does not: RedeemEnrollment refuses a revoked minter (CANT-366).
+//
+// THE USER ROW IS LOCKED FOR NO KEY UPDATE, IN A STATEMENT OF ITS OWN, BEFORE
+// THE UPDATE (CANT-366). The UPDATE's snapshot is taken when it starts, so
+// without this it would miss a device that an in-flight RedeemEnrollment has
+// inserted and not committed, and "sign out everywhere else" would leave that
+// one signed in. A redemption holds the row FOR SHARE, so this waits for it and
+// the UPDATE that follows sees what it committed. Order: users → devices, as
+// messages.go lists it.
 //
 // ONE TRANSACTION, ONE REVOCATION PER DEVICE. Each revoked device is published
 // through publishRevocation on the same transaction, so a notification cannot
@@ -39,6 +49,13 @@ func (s *Store) RevokeOtherDevices(ctx context.Context, userID, keepDeviceID uui
 		return 0, fmt.Errorf("store: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// A statement of its own, and it must stay one: folded into the UPDATE, the
+	// snapshot would be older than the wait. An unknown account matches no row
+	// here and no device below.
+	if _, err := tx.Exec(ctx, `SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return 0, fmt.Errorf("store: revoke other devices: lock user: %w", err)
+	}
 
 	rows, err := tx.Query(ctx, `
 		UPDATE devices SET revoked_at = now()

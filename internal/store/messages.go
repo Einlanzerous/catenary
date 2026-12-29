@@ -164,13 +164,38 @@ package store
 // are a SUBSET of an offboard's, so the reverse order over the same rows is a
 // cycle, and Postgres resolves it by aborting one — a 500 on either the
 // offboard or the invalidation, both of which are the answer to somebody's
-// credential being in doubt. `enrollment_tokens` comes last BEFORE THE COUNTER
-// and cannot cycle
-// against RedeemEnrollment, which takes that row FIRST and afterwards takes
-// only KEY SHARE on `users(id)` (compatible) and a brand-new `devices` row
-// (unlockable by anyone else): a redeem therefore never waits on an offboard,
-// and a cycle needs both directions. A redeem takes neither `conversations` nor
-// `log_counter`, so CANT-137's two new positions leave that argument alone.
+// credential being in doubt. `enrollment_tokens` comes last BEFORE THE COUNTER,
+// which is where the three paths below take it too.
+//
+// CANT-427 (CANT-366) ADDS THREE PATHS THAT LOCK A USER ROW, ALL IN THE SAME
+// ORDER, users → devices → enrollment_tokens, and none of them takes
+// `conversations`, `conversation_members` or the counter:
+//
+//   - RedeemEnrollment (tokens.go): users FOR SHARE → the minting device FOR
+//     SHARE → the enrollment row FOR UPDATE → a new devices row and its
+//     credentials. CANT-28 had it take no lock on `users`; that is reversed, so
+//     that a redemption and an offboard, or a redemption and "sign out
+//     everywhere else", commit one after the other and never past each other.
+//     A redemption therefore DOES now wait on an offboard, and the argument
+//     against a cycle is that it waits first: the user row is the first lock it
+//     asks for, so it waits holding nothing, and the offboard never waits on
+//     anything a waiting redemption holds.
+//   - MintDeviceEnrollment (tokens.go): users FOR NO KEY UPDATE → the caller's
+//     device FOR SHARE → the enrollment rows. The user lock is EnsurePerson's,
+//     so the two serialize.
+//   - RevokeOtherDevices (devices_others.go): users FOR NO KEY UPDATE → the
+//     devices UPDATE, in a second statement.
+//
+// FOR SHARE on a user row passes the KEY SHARE a send takes at position 11 and
+// conflicts with FOR NO KEY UPDATE, which is the whole of why it is the mode
+// used. No path here holds it and then asks for FOR NO KEY UPDATE on the same
+// row, which is the upgrade that would deadlock two redemptions.
+//
+// THE SINGLE-DEVICE REVOCATIONS TAKE NO USER LOCK (RevokeDevice,
+// RevokeOwnDevice, invalidateFamily), and need none: the FOR SHARE on the
+// minting device is what a redemption or a mint waits on. None of the three
+// ever waits on `users` or `enrollment_tokens`, so none can close a cycle
+// against a path holding one.
 //
 // The devices write is also the thing that makes the OTHER mechanisms agree,
 // as invalidateFamily's own comment says of its copy: Authenticate refuses a

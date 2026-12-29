@@ -22,7 +22,7 @@ One migration, `0007_tokens`. One store file, `internal/store/tokens.go`. One ne
 
 | shape | table | rotates | expires | minted by |
 |---|---|---|---|---|
-| **enrollment** | `enrollment_tokens` | no — re-issued, superseding | 7 days | `IssueEnrollmentToken`, called by Purser's Provision |
+| **enrollment** | `enrollment_tokens` | no — re-issued, superseding | 7 days; 10 minutes when self-minted | `POST /accounts` for Purser; `MintDeviceEnrollment` for a signed-in person's own next device (`CANT-366`) |
 | **refresh** | `refresh_tokens` | yes, single-use | 60 days | `RedeemEnrollment` here; rotated by `CANT-97` |
 | **access** | `access_tokens` | n/a | 15 minutes | `RedeemEnrollment` here; re-issued by `CANT-97` |
 | **bot** | `access_tokens`, `device_id IS NULL` | no | never | `IssueBotToken`, from CANT-69 or a CLI subcommand — never Purser |
@@ -73,11 +73,23 @@ No index on `family_id`: the column has to exist now because adding it later rew
 
 ## Locks
 
-Redemption takes `FOR UPDATE` on the one `enrollment_tokens` row and **no lock on `users`** — `deactivated_at` is read unlocked, and the `devices` insert takes `KEY SHARE` through its FK, which `internal/store/messages.go:66` already argues is safe against a `FOR NO KEY UPDATE` deactivation. `log_counter` is never drawn.
+**Amended by `CANT-366` (ruling 2), built in `CANT-427`.** Redemption used to take no lock on `users`. It now locks, in this order:
 
-**The race that leaves open is closed at authentication, not at enrollment.** A deactivation committing between the read and the insert lets a device row be created for a now-disabled account; every request from it is then refused. A stray row and no access — R6's explicitly-accepted half-done state, from the other direction. **CANT-134 added the second half of that acceptance**, because it was complete only while nothing could re-enable an account: ruling 5's reactivation revokes everything the person held — that stray device included — in the transaction that clears `deactivated_at`, rather than trusting the offboard to have.
+1. the **user row `FOR SHARE`** (every redemption, Purser's included);
+2. the **minting device `FOR SHARE`**, for a self-minted token;
+3. the **token row `FOR UPDATE`**.
 
-`RevokeDevice` is a non-key `UPDATE`, so `FOR NO KEY UPDATE`, which the same note anticipated. It is idempotent by its `revoked_at IS NULL` guard, because R6 requires Deprovision to be safe to retry.
+The token's `user_id` and `minted_by_device` are read unlocked first, only to know which rows to lock; neither is ever updated. `log_counter` is never drawn.
+
+**A redemption waits for an offboard and is then refused, leaving no device row.** One that commits first leaves a device the offboard's later `UPDATE` sees. The same holds for "sign out everywhere else", which takes the user row `FOR NO KEY UPDATE` in a statement of its own before it sweeps.
+
+**A token whose minting device is revoked is refused**, with the answer an expired token gets. Devices it has already added stay live until revoked themselves. The single-device revocation writers take no user lock: the lock on the minting device is what a redemption waits on.
+
+**Mint** takes the user row `FOR NO KEY UPDATE`, then the caller's device `FOR SHARE`, then the token rows, so it serializes with `POST /accounts` and at most one token per person is redeemable.
+
+**Authentication still refuses a deactivated account's device**, however it came to exist, and `CANT-134`'s reactivation still revokes everything the person held, in the transaction that clears `deactivated_at`.
+
+`RevokeDevice` is a non-key `UPDATE`, so `FOR NO KEY UPDATE`. It is idempotent by its `revoked_at IS NULL` guard, because R6 requires Deprovision to be safe to retry.
 
 ## Severance
 

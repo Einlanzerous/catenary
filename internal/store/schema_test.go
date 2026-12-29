@@ -1000,6 +1000,8 @@ func TestSchemaMatchesThePlanColumnForColumn(t *testing.T) {
 			{"redeemed_at", "timestamp with time zone", true},
 			{"redeemed_by_device", "uuid", true},
 			{"superseded_at", "timestamp with time zone", true},
+			// 0018, CANT-427.
+			{"minted_by_device", "uuid", true},
 		},
 		"refresh_tokens": {
 			{"id", "uuid", false},
@@ -1135,6 +1137,7 @@ func TestEveryForeignKeyNamesItsOnDelete(t *testing.T) {
 		// evidence CANT-29's reuse detection reads.
 		"enrollment_tokens.user_id -> users":              "RESTRICT",
 		"enrollment_tokens.redeemed_by_device -> devices": "RESTRICT",
+		"enrollment_tokens.minted_by_device -> devices":   "RESTRICT",
 		"refresh_tokens.device_id -> devices":             "RESTRICT",
 		"refresh_tokens.replaced_by -> refresh_tokens":    "RESTRICT",
 		"access_tokens.user_id -> users":                  "RESTRICT",

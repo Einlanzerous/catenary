@@ -7,12 +7,11 @@ package store
 // supersede: ErrPersonDeactivated, and nothing changed. The behaviour that test
 // asserted is now the behaviour that would be a bug.
 //
-// THE CENTRAL CASE IS THE RACE RedeemEnrollment ACCEPTS (tokens.go): a device
-// row that commits AFTER an offboard's own sweep has run, so the sweep cannot
-// see it. While the account is disabled that device has no access, which is why
-// the race is accepted. Clear deactivated_at over it and it is live again —
-// which is why the reversal sweeps for itself rather than trusting the offboard
-// to have. strayDevice below drives exactly that interleaving, deterministically.
+// THE CENTRAL CASE IS A LIVE DEVICE ON A DEACTIVATED ACCOUNT. It has no access
+// while the account is disabled, and clearing deactivated_at over it hands it
+// everything back, which is why the reversal sweeps for itself rather than
+// trusting the offboard to have. A redemption can no longer leave one
+// (CANT-427 locks the user row), so strayDevice below writes it directly.
 
 import (
 	"context"
@@ -24,60 +23,65 @@ import (
 	"github.com/google/uuid"
 )
 
-// strayDevice drives the redeem-during-offboard interleaving and returns the
-// device it leaves behind, together with the offboard that could not see it.
+// strayDevice offboards the account and then puts a live device on it by hand,
+// with a refresh and an access token, and returns that device.
 //
-// HOW THE INTERLEAVING IS FORCED, AND WHY IT IS DETERMINISTIC RATHER THAN
-// TIMED. Store.offboardPause is called by revokeCredentialsTx AFTER its devices
-// write and BEFORE its enrollment supersede (see that field's own comment), and
-// this fixture redeems from inside it. At that moment:
-//
-//   - the offboard has set deactivated_at but has NOT COMMITTED, so the
-//     redeem's own snapshot reads it as NULL and RedeemEnrollment proceeds —
-//     the unlocked read its doc comment describes;
-//   - the offboard's devices sweep has ALREADY RUN, so the row this insert
-//     creates is not in it and is not revoked;
-//   - nothing blocks: the redeem locks its enrollment row first (the offboard
-//     has not reached that table yet), then takes only KEY SHARE on users(id),
-//     which does not conflict with the offboard's FOR NO KEY UPDATE.
-//
-// The redeem runs on the offboard's own goroutine and still commits in a
-// SEPARATE TRANSACTION, because it checks out its own pool connection — which
-// is the property that matters here, and doing it inline means there is no
-// synchronization of the test's own to get wrong.
+// BY HAND, BECAUSE NO CODE IN THIS SERVICE CAN LEAVE ONE ANY MORE. Until
+// CANT-427 a redemption racing the offboard could, and a row it left then, or a
+// hand UPDATE today, is exactly this state.
 func strayDevice(ctx context.Context, t *testing.T, st *Store, f offboarded) Enrollment {
 	t.Helper()
 
-	var stray Enrollment
-	var strayErr error
-	st.offboardPause = func() {
-		stray, strayErr = st.RedeemEnrollment(ctx, f.Pending.Plaintext, "enrolled mid-offboard")
-	}
 	out, err := st.DeactivateUser(ctx, f.UserID)
-	st.offboardPause = nil
 	if err != nil {
 		t.Fatalf("the offboard failed: %v", err)
-	}
-	if strayErr != nil {
-		t.Fatalf("the redeem racing the offboard was refused (%v) — it must SUCCEED, or this fixture "+
-			"is not driving the race tokens.go documents", strayErr)
 	}
 	if !out.Deactivated {
 		t.Fatal("the offboard did not deactivate the account")
 	}
+	stray := insertLiveDevice(ctx, t, st, f.UserID)
 
-	// The state the race leaves, asserted rather than assumed: a live device on
-	// a deactivated account — and no access, which is why R6 accepts it.
+	// Asserted rather than assumed: a live device on a deactivated account, and
+	// no access.
 	var revoked *time.Time
 	mustScan(t, st.pool.QueryRow(ctx, `SELECT revoked_at FROM devices WHERE id = $1`, stray.DeviceID), &revoked)
 	if revoked != nil {
-		t.Fatal("the stray device was revoked by the offboard, so the reversal has nothing to resurrect " +
-			"and the control below would prove nothing")
+		t.Fatal("the stray device is revoked, so the reversal has nothing to resurrect and the control " +
+			"below would prove nothing")
 	}
 	if _, err := st.Authenticate(ctx, stray.Access.Plaintext); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("the stray device has access while the account is deactivated: %v", err)
 	}
 	return stray
+}
+
+// insertLiveDevice writes a device and its first pair straight into the tables,
+// past every door.
+func insertLiveDevice(ctx context.Context, t *testing.T, st *Store, userID uuid.UUID) Enrollment {
+	t.Helper()
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	id := uuid.New()
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO devices (id, user_id, name) VALUES ($1, $2, 'inserted by hand')`, id, userID); err != nil {
+		t.Fatal(err)
+	}
+	refresh, err := issueRefresh(ctx, tx, id, ServerTime())
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := issueAccess(ctx, tx, userID, &id, ServerTime())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return Enrollment{UserID: userID, DeviceID: id, Access: access, Refresh: refresh}
 }
 
 // ---------------------------------------------------------------------------
@@ -230,8 +234,8 @@ func TestAReactivationWithNothingLiveToRevokePublishesNothing(t *testing.T) {
 	}
 }
 
-// THE RACE tokens.go ACCEPTS, DRIVEN, AND THEN REVERSED.
-func TestTheReversalRevokesTheDeviceThatEnrolledDuringTheOffboard(t *testing.T) {
+// A live device on a deactivated account, and then the reversal.
+func TestTheReversalRevokesALiveDeviceLeftOnADeactivatedAccount(t *testing.T) {
 	ctx, pool := freshDB(t)
 	st := New(pool, DefaultLimits(), discardLogger())
 	f := newOffboarded(ctx, t, st)
@@ -252,9 +256,8 @@ func TestTheReversalRevokesTheDeviceThatEnrolledDuringTheOffboard(t *testing.T) 
 	}
 	if _, err := st.Authenticate(ctx, stray.Access.Plaintext); !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("the stray device's ACCESS TOKEN works after the reactivation: %v.\n"+
-			"This is the device RedeemEnrollment's accepted race leaves behind: the offboard's sweep "+
-			"could not see it, and clearing deactivated_at is what would hand it back everything it "+
-			"holds.", err)
+			"The offboard's sweep never saw it, and clearing deactivated_at is what would hand it "+
+			"back everything it holds.", err)
 	}
 	if _, err := st.RotateRefresh(ctx, stray.Refresh.Plaintext); !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("the stray device's REFRESH TOKEN rotates after the reactivation: %v — which buys a "+

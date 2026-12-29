@@ -306,10 +306,10 @@ func TestTwoSimultaneousRedemptionsOfOneTokenProduceExactlyOneDevice(t *testing.
 }
 
 // ---------------------------------------------------------------------------
-// Criterion 5 — redemption takes no lock on users, and the race closes at
-// authentication rather than at enrollment
+// CANT-28 AMENDED (CANT-427) — redemption locks the user row, waits for a
+// deactivation and is refused
 
-func TestRedemptionDoesNotLockUsersAndTheRaceClosesAtAuthentication(t *testing.T) {
+func TestRedemptionWaitsForADeactivationAndIsThenRefused(t *testing.T) {
 	ctx, pool := freshDB(t)
 	st := New(pool, DefaultLimits(), discardLogger())
 	user := mkUser(ctx, t, pool, "ada")
@@ -318,8 +318,7 @@ func TestRedemptionDoesNotLockUsersAndTheRaceClosesAtAuthentication(t *testing.T
 		t.Fatalf("issue: %v", err)
 	}
 
-	// A deactivation in flight, holding exactly the lock messages.go:66 says
-	// it takes: FOR NO KEY UPDATE on the user row.
+	// A deactivation in flight, holding the lock the offboard takes.
 	deactivation, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -331,33 +330,12 @@ func TestRedemptionDoesNotLockUsersAndTheRaceClosesAtAuthentication(t *testing.T
 		t.Fatalf("hold the user row: %v", err)
 	}
 
-	// Redemption must COMPLETE while that is held. If it took FOR UPDATE on
-	// users — the lock messages.go's note says nothing here may take — it would
-	// block until the deactivation committed, and this would time out.
-	type result struct {
-		e   Enrollment
-		err error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		e, err := st.RedeemEnrollment(ctx, issued.Plaintext, "Pixel 8 Pro")
-		ch <- result{e, err}
-	}()
+	redeem := start(func() error {
+		_, err := st.RedeemEnrollment(ctx, issued.Plaintext, "Pixel 8 Pro")
+		return err
+	})
+	awaitLockWaiters(ctx, t, pool, 1, redeem)
 
-	var got result
-	select {
-	case got = <-ch:
-	case <-time.After(5 * time.Second):
-		t.Fatal("redemption blocked while a FOR NO KEY UPDATE was held on the user row — " +
-			"it is taking a stronger lock on users than messages.go:66 allows, and the " +
-			"deadlock that argument rules out is back")
-	}
-	if got.err != nil {
-		t.Fatalf("redeem: %v", got.err)
-	}
-
-	// Now let the deactivation land. Both committed, which is the accepted
-	// outcome: a stray device row and no access.
 	if _, err := deactivation.Exec(ctx,
 		`UPDATE users SET deactivated_at = now() WHERE id = $1`, user); err != nil {
 		t.Fatalf("deactivate: %v", err)
@@ -366,13 +344,18 @@ func TestRedemptionDoesNotLockUsersAndTheRaceClosesAtAuthentication(t *testing.T
 		t.Fatalf("commit deactivation: %v", err)
 	}
 
-	if n := countRows(ctx, t, pool, `SELECT count(*) FROM devices WHERE id = $1`, got.e.DeviceID); n != 1 {
-		t.Fatalf("the enrolled device row is missing; the race was supposed to leave it behind")
+	if err := redeem.wait(t); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("a redemption that waited out a deactivation answered %v, want ErrUnauthorized", err)
 	}
-	if _, err := st.Authenticate(ctx, got.e.Access.Plaintext); !errors.Is(err, ErrUnauthorized) {
-		t.Errorf("a device enrolled into a now-deactivated account authenticated: err = %v. "+
-			"The race is closed at authentication, not at enrollment — that is R6's own argument "+
-			"and it only holds if this refuses", err)
+	if n := countRows(ctx, t, pool, `SELECT count(*) FROM devices WHERE user_id = $1`, user); n != 0 {
+		t.Errorf("%d device rows, want 0 — the refused redemption left one behind", n)
+	}
+
+	// The other half of the old rule, which stays: a live device that is on a
+	// deactivated account anyway gets no access.
+	hand := insertLiveDevice(ctx, t, st, user)
+	if _, err := st.Authenticate(ctx, hand.Access.Plaintext); !errors.Is(err, ErrUnauthorized) {
+		t.Errorf("a live device on a deactivated account authenticated: err = %v", err)
 	}
 }
 

@@ -52,9 +52,10 @@ package store
 // (refresh.go), and rev 2 of the plan changed rev 1 to match it. Gating the
 // whole transaction on the users-row transition would make a retry unable to
 // REPAIR an account whose row is already set but which still holds a live
-// device — the stray device RedeemEnrollment documents (tokens.go), or a hand
-// UPDATE. A fully converged second call still changes nothing and publishes
-// nothing, which is R6's idempotence requirement rather than tidiness.
+// device (a hand UPDATE, or a row left from before CANT-427, when a redemption
+// could commit past an offboard). A fully converged second call still changes
+// nothing and publishes nothing, which is R6's idempotence requirement rather
+// than tidiness.
 //
 // THE LOCK ARGUMENT messages.go ASKS THIS TICKET FOR, AND IT IS NAMED IN THAT
 // FILE'S EXHAUSTIVE LIST. THE ORDER IS THE SAME FOR BOTH DIRECTIONS:
@@ -93,14 +94,16 @@ package store
 //     subset of this one's, so an offboard taking them the other way round
 //     would let Postgres abort one of the two — as a 500 on the one call that
 //     must not flake.
-//   - enrollment_tokens IS TAKEN LAST BEFORE THE COUNTER, AFTER devices, AND THAT
-//     CANNOT CYCLE AGAINST RedeemEnrollment. A redeem locks its enrollment row
-//     FIRST and everything it takes afterwards is compatible with what an
-//     offboard holds: KEY SHARE on `users(id)` through the devices FK (no
-//     conflict with FOR NO KEY UPDATE) and a brand-new devices row nothing else
-//     can lock. So a redeem never waits on an offboard, and a cycle needs both
-//     directions. A redeem takes neither `conversations` nor the counter, so
-//     CANT-137's two new positions do not change that argument.
+//   - enrollment_tokens IS TAKEN LAST BEFORE THE COUNTER, AFTER devices, AND
+//     RedeemEnrollment AGREES (CANT-427): users FOR SHARE, then devices, then
+//     its enrollment row. So a redeem and an offboard wait on each other in one
+//     direction only. A redeem that arrives second waits at the user row,
+//     holding nothing, and then reads `deactivated_at` set and is refused. A
+//     redeem that arrives first holds the user row until it commits, so this
+//     transaction waits at step 2 and the devices UPDATE below, a later
+//     statement with a later snapshot, sees the row it inserted. A redeem takes
+//     neither `conversations` nor the counter, so CANT-137's two positions do
+//     not change that argument.
 //   - THE NOTIFIES ARE RAISED BEFORE THE DRAW, not after it, and that is the one
 //     place this file's order differs from the send path's. pg_notify takes no
 //     row lock when it runs — the queue lock is acquired inside commit
@@ -452,14 +455,12 @@ func (s *Store) revokeCredentialsTx(ctx context.Context, tx pgx.Tx, userID uuid.
 	}
 	out.Devices = dev.RowsAffected()
 
-	// THE TEST-ONLY PAUSE SITS HERE, BETWEEN devices AND enrollment_tokens, AND
-	// IT HAS TO. It exists to drive the race RedeemEnrollment documents as
-	// accepted (tokens.go): a redeem whose device row commits after this
-	// sweep's own snapshot. A redeem holds its enrollment row FOR UPDATE for
-	// the whole of its transaction, so a pause placed AFTER the supersede below
-	// would wedge — the test would wait for a redeem that is waiting for this
-	// transaction to commit — rather than drive anything. Nil in every Store
-	// the composition root builds.
+	// THE TEST-ONLY PAUSE SITS HERE, BETWEEN devices AND enrollment_tokens: an
+	// offboard that has written the account and its devices and has not yet
+	// reached the invitation, which is where a redemption of that invitation
+	// has to be shown waiting (CANT-427). The redemption must run on another
+	// goroutine; it waits on the user row, so calling it from inside the pause
+	// would never return. Nil in every Store the composition root builds.
 	if s.offboardPause != nil {
 		s.offboardPause()
 	}
@@ -491,18 +492,17 @@ func (s *Store) revokeCredentialsTx(ctx context.Context, tx pgx.Tx, userID uuid.
 // commits on top of an offboard it never saw, leaving an account Purser
 // believes it just disabled holding a fresh enrollment token.
 //
-// SWEEP, PUBLISH, THEN CLEAR, AND THE ORDER IS THE CLAIM. RedeemEnrollment
-// accepts that a redeem racing an offboard can leave a device row the
-// offboard's sweep could not see — its snapshot predates the insert — because
-// Authenticate refuses it while the account is disabled. CLEAR
-// deactivated_at AND THAT DEVICE, WITH ITS REFRESH AND ACCESS TOKENS, IS LIVE
-// AGAIN. Rev 1 of the plan relied on the offboard having revoked everything;
-// for exactly that device it had not. So the reversal revokes for itself, in
-// the same transaction that clears the column, and the person enrolls again
-// from nothing.
+// SWEEP, PUBLISH, THEN CLEAR, AND THE ORDER IS THE CLAIM. A live device row on
+// a deactivated account has no access only because Authenticate refuses it
+// while the account is disabled. CLEAR deactivated_at AND THAT DEVICE, WITH ITS
+// REFRESH AND ACCESS TOKENS, IS LIVE AGAIN. A redemption can no longer leave
+// one (CANT-427), but a hand UPDATE can, and so could a redemption before that.
+// So the reversal revokes for itself, in the same transaction that clears the
+// column, rather than trusting the offboard to have, and the person enrolls
+// again from nothing.
 //
-// THE PUBLISH IS NOT REDUNDANT EITHER. The sweep can find a live device — the
-// stray one above — whose socket is attached to some instance right now, and
+// THE PUBLISH IS NOT REDUNDANT EITHER. The sweep can find a live device — one
+// as above — whose socket is attached to some instance right now, and
 // that socket is severed by the notification and by nothing else.
 //
 // THE SUPERSEDE INSIDE THE SWEEP IS REDUNDANT HERE, AND STAYS. EnsurePerson
