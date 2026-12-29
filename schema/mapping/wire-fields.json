@@ -720,7 +720,7 @@
     },
     "Device.added_by": {
       "kind": "derived",
-      "note": "The minting device of the token this device redeemed: enrollment_tokens joined on redeemed_by_device to the minter recorded on the same row, so nothing is stored twice. The minter column arrives with the store work (CANT-427); until the server records it, this field is never served."
+      "note": "The minting device of the token this device redeemed: enrollment_tokens joined on redeemed_by_device to the minter recorded on the same row, so nothing is stored twice. Absent when that column is null or the device redeemed no recorded token."
     },
     "DeviceListResponse.devices": {
       "kind": "derived",
@@ -728,7 +728,7 @@
     },
     "DeviceListResponse.can_add_device": {
       "kind": "derived",
-      "note": "Whether the mint route is registered on this server and the caller is a person. From configuration and the credential, never stored. The route arrives with CANT-428; until then this field is never served."
+      "note": "Whether the mint route is registered on this server and the caller is a person. From configuration and the credential, never stored. Set on GET /devices only, when CATENARY_ENROLL_ORIGIN is configured; omitted rather than false."
     },
     "DeviceEnrollmentResponse.enrollment_token": {
       "kind": "derived",

@@ -7,10 +7,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -192,6 +196,13 @@ type Config struct {
 	ProvisionAddr  string
 	ProvisionToken string
 
+	// EnrollOrigin is CATENARY_ENROLL_ORIGIN: the https origin that a
+	// self-minted invitation link points at (CANT-428), which is the address a
+	// new device can reach and not necessarily the one the person minting is
+	// on. OPTIONAL, and empty means "add a device" is off: no
+	// POST /devices/enrollment and no can_add_device. It is not a secret.
+	EnrollOrigin string
+
 	// FCMServiceAccount is CATENARY_FCM_SERVICE_ACCOUNT: the Firebase
 	// service-account JSON, base64-encoded, that push wakes are sent with
 	// (CANT-51). OPTIONAL, and empty means push is off: no /push-token routes,
@@ -322,6 +333,13 @@ func Load() (Config, error) {
 		return c, err
 	}
 
+	c.EnrollOrigin = strings.TrimSpace(os.Getenv("CATENARY_ENROLL_ORIGIN"))
+	if c.EnrollOrigin != "" {
+		if err := validateEnrollOrigin(c.EnrollOrigin); err != nil {
+			return c, err
+		}
+	}
+
 	c.FCMServiceAccount = strings.TrimSpace(os.Getenv("CATENARY_FCM_SERVICE_ACCOUNT"))
 	if c.FCMServiceAccount != "" {
 		if _, err := push.ParseAccount(c.FCMServiceAccount); err != nil {
@@ -393,6 +411,44 @@ func (c Config) validateProvisioning() error {
 			"and sharing the port would put account creation on the routed one", c.ProvisionAddr)
 	}
 
+	return nil
+}
+
+// enrollHostname is what CATENARY_ENROLL_ORIGIN may name outside brackets. A
+// host in non-ASCII is written in its punycode form.
+var enrollHostname = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// validateEnrollOrigin refuses anything but `https://host[:port]`. The link is
+// this string plus `/#enroll=<token>`, so a path, even a lone slash, would make
+// a link that a client does not recognize.
+//
+// THE VALUE IS NOT QUOTED. The likeliest wrong value is a whole invitation link
+// pasted from somewhere, which carries a token.
+func validateEnrollOrigin(v string) error {
+	refuse := errors.New("config: CATENARY_ENROLL_ORIGIN is not an https origin: " +
+		"want https://host[:port] with no path, not even a trailing slash, and no query, fragment or user info")
+
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.User != nil || u.Path != "" ||
+		u.RawQuery != "" || u.ForceQuery || strings.Contains(v, "#") {
+		return refuse
+	}
+	host := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		if !strings.Contains(host, ":") || net.ParseIP(host) == nil {
+			return refuse
+		}
+	} else if !enrollHostname.MatchString(host) {
+		return refuse
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return refuse
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return refuse
+		}
+	}
 	return nil
 }
 

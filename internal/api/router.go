@@ -126,6 +126,20 @@ type Deps struct {
 	// from the credential (Deps.Caller), never from the request.
 	RevokeOtherDevices func(ctx context.Context, viewer, keep uuid.UUID) (int64, error)
 
+	// MintDeviceEnrollment serves POST /devices/enrollment (CANT-428) —
+	// store.MintDeviceEnrollment, which takes the account and the device from
+	// the Caller alone. EnrollOrigin is CATENARY_ENROLL_ORIGIN, the https
+	// origin the returned link points at. The route is registered only with
+	// both and Caller, so a process with no origin configured has no door
+	// (POST answers the mux's 405, from the PATCH /devices/{id} pattern) and
+	// GET /devices does not say can_add_device.
+	MintDeviceEnrollment func(ctx context.Context, c store.Caller) (store.IssuedToken, error)
+	EnrollOrigin         string
+
+	// EnrollClock is the mint limiter's clock. Nil means time.Now; a test
+	// supplies one to step through the refill.
+	EnrollClock func() time.Time
+
 	// SetPushToken and ClearPushToken serve PUT and DELETE /push-token
 	// (CANT-51) — store.SetPushToken and store.ClearPushToken, scoped by the
 	// calling credential's own user and device. Nil, which is every process with
@@ -384,6 +398,10 @@ func NewRouter(d Deps) http.Handler {
 	}
 	if d.RevokeOtherDevices != nil && d.Caller != nil {
 		mux.HandleFunc("POST /devices/revoke-others", revokeOtherDevicesHandler(d))
+	}
+	// CANT-428. Off unless an enrollment origin is configured.
+	if d.canMintEnrollment() {
+		mux.HandleFunc("POST /devices/enrollment", mintEnrollmentHandler(d, newEnrollLimiter(d.EnrollClock)))
 	}
 
 	// CANT-51. Both or neither, with Caller: a registration that cannot be

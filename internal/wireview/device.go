@@ -34,6 +34,10 @@ func Device(d store.DeviceRow) wire.Device {
 		out.Kind = &k
 	}
 	out.Client = d.Client
+	if d.AddedBy != nil {
+		by := wire.Uuid(d.AddedBy.String())
+		out.AddedBy = &by
+	}
 	if d.LastSeenAt != nil {
 		at := wire.Timestamp(d.LastSeenAt.UTC().Format(TimeLayout))
 		out.LastSeenAt = &at
