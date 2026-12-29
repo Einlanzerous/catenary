@@ -203,15 +203,17 @@ const (
 	// deactivated_at. NOT A REMOVED GUARD — an injected failure, and the only
 	// way to observe from the outside that the reversal is ONE transaction:
 	// with it, the sweep's revocations and the clear must both roll back, so a
-	// stray device is still live and the account is still deactivated.
+	// device left live on the deactivated account is still live and the account
+	// is still deactivated.
 	personFaultReactivationFailsAfterSweep
 
 	// personFaultReactivationSkipsSweep makes EnsurePerson's reversal clear
 	// deactivated_at WITHOUT running the sweep first — rev 1 of CANT-33's plan,
-	// which relied on the offboard having already revoked everything. For
-	// exactly one device it had not: the stray row tokens.go documents. This is
-	// criterion 5's negative control, and it is watched resurrecting that
-	// device.
+	// which relied on the offboard having already revoked everything. A device
+	// row it did not revoke (a hand UPDATE, or one left by a redemption from
+	// before CANT-427 locked the user row) would come back with the account.
+	// This is criterion 5's negative control, and it is watched resurrecting
+	// that device.
 	personFaultReactivationSkipsSweep
 
 	// personFaultOffboardFailsAfterTheMarker makes DeactivateUser return an
@@ -735,7 +737,7 @@ func (s *Store) ensurePersonOnce(ctx context.Context, email, displayName string)
 			}
 		}
 
-		token, err := issueEnrollmentTokenTx(ctx, tx, id)
+		token, _, err := issueEnrollmentTokenTx(ctx, tx, id, EnrollmentTokenLifetime, nil)
 		if err != nil {
 			return EnsuredPerson{}, false, err
 		}
@@ -822,7 +824,7 @@ func (s *Store) ensurePersonOnce(ctx context.Context, email, displayName string)
 		return EnsuredPerson{}, false, fmt.Errorf("store: ensure person: insert: %w", err)
 	}
 
-	token, err := issueEnrollmentTokenTx(ctx, tx, newID)
+	token, _, err := issueEnrollmentTokenTx(ctx, tx, newID, EnrollmentTokenLifetime, nil)
 	if err != nil {
 		return EnsuredPerson{}, false, err
 	}

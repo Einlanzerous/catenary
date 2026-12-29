@@ -614,10 +614,9 @@ func (s *Store) findOrCreateDirect(ctx context.Context, viewer uuid.UUID, target
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Resolved first, and not locked — the same argument RedeemEnrollment
-	// makes for reading users.deactivated_at unlocked: the race that leaves
-	// open (a deactivation committing a moment later) is closed at
-	// Authenticate, on the target's own next request, not here.
+	// Resolved first, and not locked: the race that leaves open (a deactivation
+	// committing a moment later) is closed at Authenticate, on the target's own
+	// next request, not here.
 	var target uuid.UUID
 	var deactivated *time.Time
 	err = tx.QueryRow(ctx, `SELECT id, deactivated_at FROM users WHERE handle = $1`, targetHandle).

@@ -309,9 +309,8 @@ func TestASecondOffboardRepairsAnAccountWhoseColumnWasAlreadySetAndPublishes(t *
 	f := newOffboarded(ctx, t, st)
 
 	// By hand, exactly as a half-converged account looks: the column is set and
-	// every credential it names is still live. (A hand UPDATE, an earlier
-	// partial state, or the stray device RedeemEnrollment documents all arrive
-	// here.)
+	// every credential it names is still live. (A hand UPDATE or an earlier
+	// partial state arrives here.)
 	if _, err := pool.Exec(ctx, `UPDATE users SET deactivated_at = now() WHERE id = $1`, f.UserID); err != nil {
 		t.Fatal(err)
 	}

@@ -44,6 +44,11 @@ import (
 // it was and returns this.
 var ErrUnauthorized = errors.New("store: unauthorized")
 
+// ErrBotCannotEnroll is MintDeviceEnrollment refusing a bot, which has no
+// device and must not acquire one. Its own error rather than ErrUnauthorized:
+// the bot's credential is good, and the route answers 403 rather than 401.
+var ErrBotCannotEnroll = errors.New("store: a bot cannot mint a device enrollment")
+
 // ErrDeviceNameRequired is a redemption with nothing to call the device.
 //
 // A SEPARATE ERROR, AND NOT A SECOND AUTHENTICATION FAILURE. It is the
@@ -80,6 +85,13 @@ const (
 	// costs one command and a too-long one leaves a standing key to an account
 	// sitting in an old chat log. A week survives a weekend.
 	EnrollmentTokenLifetime = 7 * 24 * time.Hour
+
+	// SelfEnrollmentTokenLifetime is the lifetime of a token a signed-in person
+	// mints for their own next device (CANT-366 ruling 4). Ten minutes is long
+	// enough to move to the other device and paste, and it is the window in
+	// which a leaked link is a key to the account. Purser's stay at
+	// EnrollmentTokenLifetime.
+	SelfEnrollmentTokenLifetime = 10 * time.Minute
 )
 
 // SpentCredentialRetention is how long a spent access or refresh token row
@@ -467,13 +479,107 @@ func (s *Store) IssueEnrollmentToken(ctx context.Context, userID uuid.UUID) (Iss
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	issued, err := issueEnrollmentTokenTx(ctx, tx, userID)
+	issued, _, err := issueEnrollmentTokenTx(ctx, tx, userID, EnrollmentTokenLifetime, nil)
 	if err != nil {
 		return IssuedToken{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return IssuedToken{}, fmt.Errorf("store: commit: %w", err)
 	}
+	return issued, nil
+}
+
+// MintDeviceEnrollment issues a single-use token that enrolls one more device
+// as the caller — CANT-366, "add a device".
+//
+// THE ACCOUNT AND THE MINTING DEVICE COME FROM THE AUTHENTICATED Caller AND
+// FROM NOWHERE ELSE. There is no user or device parameter, so no request can
+// name somebody else. The provisioning surface is still the only door that can
+// name a person.
+//
+// ALL THREE REFUSALS ARE RE-READ UNDER LOCK, not trusted from authentication: a
+// bot (ErrBotCannotEnroll), a deactivated person and a revoked device
+// (ErrUnauthorized both). A revocation or an offboard that commits between
+// Authenticate and this insert still refuses, and writes and supersedes
+// nothing.
+//
+// THE LOCKS, in messages.go's order:
+//
+//   - the user row FOR NO KEY UPDATE, which is the lock EnsurePerson holds on
+//     its lookup. So two mints, or a mint and a POST /accounts for the same
+//     person, serialize: each supersedes what the other committed and the
+//     one-redeemable index is never hit. It also waits behind an offboard and a
+//     "sign out everywhere else".
+//   - the minting device FOR SHARE, so a revocation of it either has committed
+//     and is seen here, or waits for this transaction and then applies to a
+//     token RedeemEnrollment refuses anyway.
+//   - the token rows, by the supersede and the insert.
+//
+// The new token replaces any unredeemed one for the person, a pending 7-day
+// invitation included. Rate limiting is the route's (CANT-428), and it has to
+// refuse before calling this: a call that reaches here has superseded.
+func (s *Store) MintDeviceEnrollment(ctx context.Context, c Caller) (IssuedToken, error) {
+	if c.IsBot() {
+		s.logger.WarnContext(ctx, "enrollment mint refused", "reason", "not a person", "user_id", c.UserID)
+		return IssuedToken{}, ErrBotCannotEnroll
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return IssuedToken{}, fmt.Errorf("store: mint enrollment: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var deactivated *time.Time
+	var kind string
+	err = tx.QueryRow(ctx,
+		`SELECT deactivated_at, kind FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.UserID).
+		Scan(&deactivated, &kind)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		s.logger.WarnContext(ctx, "enrollment mint refused", "reason", "unknown account", "user_id", c.UserID)
+		return IssuedToken{}, ErrUnauthorized
+	case err != nil:
+		return IssuedToken{}, fmt.Errorf("store: mint enrollment: lock user: %w", err)
+	}
+	switch {
+	case kind != "person":
+		s.logger.WarnContext(ctx, "enrollment mint refused", "reason", "not a person", "user_id", c.UserID)
+		return IssuedToken{}, ErrBotCannotEnroll
+	case deactivated != nil:
+		s.logger.WarnContext(ctx, "enrollment mint refused", "reason", "account deactivated", "user_id", c.UserID)
+		return IssuedToken{}, ErrUnauthorized
+	}
+
+	// Scoped by both ids, so a Caller whose device is not this account's, or has
+	// none, is refused by the same answer as a revoked one.
+	var revoked *time.Time
+	err = tx.QueryRow(ctx,
+		`SELECT revoked_at FROM devices WHERE id = $1 AND user_id = $2 FOR SHARE`, c.DeviceID, c.UserID).
+		Scan(&revoked)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		s.logger.WarnContext(ctx, "enrollment mint refused", "reason", "no such device",
+			"user_id", c.UserID, "device_id", c.DeviceID)
+		return IssuedToken{}, ErrUnauthorized
+	case err != nil:
+		return IssuedToken{}, fmt.Errorf("store: mint enrollment: lock device: %w", err)
+	case revoked != nil:
+		s.logger.WarnContext(ctx, "enrollment mint refused", "reason", "device revoked",
+			"user_id", c.UserID, "device_id", c.DeviceID)
+		return IssuedToken{}, ErrUnauthorized
+	}
+
+	issued, tokenID, err := issueEnrollmentTokenTx(ctx, tx, c.UserID, SelfEnrollmentTokenLifetime, &c.DeviceID)
+	if err != nil {
+		return IssuedToken{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return IssuedToken{}, fmt.Errorf("store: mint enrollment: commit: %w", err)
+	}
+	// Ids only, never the token.
+	s.logger.InfoContext(ctx, "enrollment token minted",
+		"user_id", c.UserID, "minted_by_device", c.DeviceID, "token_id", tokenID)
 	return issued, nil
 }
 
@@ -484,12 +590,16 @@ func (s *Store) IssueEnrollmentToken(ctx context.Context, userID uuid.UUID) (Iss
 // transaction that decided which, so a crash between the two can never leave
 // an account with no way to redeem. Unexported: nothing outside this package
 // has a transaction to hand it.
-func issueEnrollmentTokenTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (IssuedToken, error) {
+//
+// mintedBy is the device a signed-in person minted from (MintDeviceEnrollment),
+// and nil for the provisioning surface or a host command. The second return is
+// the token row's id, for a log line.
+func issueEnrollmentTokenTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, lifetime time.Duration, mintedBy *uuid.UUID) (IssuedToken, uuid.UUID, error) {
 	plaintext, hash, err := MintToken()
 	if err != nil {
-		return IssuedToken{}, err
+		return IssuedToken{}, uuid.Nil, err
 	}
-	expires := ServerTime().Add(EnrollmentTokenLifetime)
+	expires := ServerTime().Add(lifetime)
 
 	// Superseded rather than deleted, on the same argument redeemed_at gets:
 	// "what became of that invitation?" is a question somebody asks precisely
@@ -497,52 +607,55 @@ func issueEnrollmentTokenTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (I
 	if _, err := tx.Exec(ctx, `
 		UPDATE enrollment_tokens SET superseded_at = now()
 		 WHERE user_id = $1 AND redeemed_at IS NULL AND superseded_at IS NULL`, userID); err != nil {
-		return IssuedToken{}, fmt.Errorf("store: supersede enrollment token: %w", err)
+		return IssuedToken{}, uuid.Nil, fmt.Errorf("store: supersede enrollment token: %w", err)
 	}
 
+	id := uuid.New()
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO enrollment_tokens (id, user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3, $4)`, uuid.New(), userID, hash, expires); err != nil {
-		return IssuedToken{}, fmt.Errorf("store: issue enrollment token: %w", err)
+		INSERT INTO enrollment_tokens (id, user_id, token_hash, expires_at, minted_by_device)
+		VALUES ($1, $2, $3, $4, $5)`, id, userID, hash, expires, mintedBy); err != nil {
+		return IssuedToken{}, uuid.Nil, fmt.Errorf("store: issue enrollment token: %w", err)
 	}
 
-	return IssuedToken{Plaintext: plaintext, ExpiresAt: expires}, nil
+	return IssuedToken{Plaintext: plaintext, ExpiresAt: expires}, id, nil
 }
 
 // RedeemEnrollment turns a bootstrap token into a device and its first pair.
 //
+// A TOKEN WHOSE MINTING DEVICE IS REVOKED IS REFUSED (CANT-366 ruling 2),
+// with the answer an expired token gets. Devices it has already added stay.
+//
 // THE LOCKS THIS TAKES, in the form internal/store/messages.go asks for —
-// "anything that later locks a user or member row owes the same argument":
+// "anything that later locks a user or member row owes the same argument". In
+// this order, which is that file's users → devices → enrollment_tokens:
 //
-//   - enrollment_tokens, FOR UPDATE, on the one row being redeemed. Nothing else
-//     in this service touches that table, so it orders against nothing.
-//   - users is NOT LOCKED. deactivated_at is read with no lock at all; the
-//     devices insert then takes KEY SHARE on users(id) through its foreign key,
-//     which is exactly the lock messages.go already argues is safe against a
-//     FOR NO KEY UPDATE deactivation. A SELECT … FOR UPDATE here would be
-//     strictly stronger than that argument allows.
-//   - the refresh and access inserts take KEY SHARE on the devices row this
-//     transaction just created, so nothing can contend for it.
+//   - NO LOCK to learn the token's user_id and minted_by_device, which nothing
+//     ever updates. Nothing read here decides anything but which rows to lock.
+//   - the user row FOR SHARE. It conflicts with the FOR NO KEY UPDATE that an
+//     offboard, a reactivation, a mint and RevokeOtherDevices take, and passes
+//     the KEY SHARE a send takes, so a redemption never blocks a send. Two
+//     redemptions share it.
+//   - the minting device FOR SHARE, when there is one. It conflicts with the
+//     UPDATE every revocation writer makes, the single-device ones that take no
+//     user lock included.
+//   - the token row FOR UPDATE, which is what holds single-use.
+//   - the devices row inserted here, and KEY SHARE on it from the refresh and
+//     access inserts. Nothing else can see it.
 //   - log_counter is never drawn. No message is inserted, so this never enters
-//     the deployment-wide serialised section and orders against nothing in it.
+//     the deployment-wide serialized section.
 //
-// THE RACE THAT LEAVES OPEN IS CLOSED AT AUTHENTICATION, NOT HERE, AND THAT IS
-// R6'S OWN ARGUMENT. A deactivation committing between the unlocked read and
-// the insert lets a device row be created for an account that is now disabled,
-// because KEY SHARE and FOR NO KEY UPDATE do not conflict and both commit. That
-// device is then refused on every request by Authenticate. What is left behind
-// is a stray row and no access — R6's explicitly-accepted half-done state,
-// arriving from the other direction.
+// NO CYCLE: the first lock a redemption waits for is the user row, holding
+// nothing. From then on no holder of FOR NO KEY UPDATE on that row exists, so
+// what it can still wait on is a single-device revocation or invalidateFamily,
+// neither of which ever waits on a users or enrollment_tokens row, or
+// IssueEnrollmentToken, whose supersede takes no lock on users and whose insert
+// takes only KEY SHARE there.
 //
-// SINCE CANT-134 THAT ACCEPTANCE HAS A SECOND HALF, AND IT IS NOT THIS
-// FUNCTION'S. "Refused while the account is disabled" was a complete answer
-// only while nothing could ever re-enable one; ruling 5 made EnsurePerson
-// reactivate, and clearing `deactivated_at` over a stray device would hand it
-// back its refresh and access tokens, live. So THE REVERSAL REVOKES FOR ITSELF:
-// offboard.go's reactivateTx runs the offboard's whole sweep, in the
-// transaction that clears the column, before it clears it. Nothing changes
-// here — the race is still accepted and still closed at authentication — but
-// the sentence above is no longer the end of it.
+// THIS REVERSES CANT-28's "NO LOCK ON users", ON PURPOSE (CANT-366). Unlocked,
+// a redemption could commit a device that an offboard's or a "sign out
+// everywhere else"'s UPDATE had already taken its snapshot without. Now one of
+// the two commits first: a redemption that waits is refused by what it then
+// reads, and one that goes first leaves a device the later UPDATE sees.
 func (s *Store) RedeemEnrollment(ctx context.Context, presented, deviceName string) (Enrollment, error) {
 	// Before the pool is touched, on the SendMessage pattern: a malformed
 	// request should not cost a connection.
@@ -564,9 +677,42 @@ func (s *Store) RedeemEnrollment(ctx context.Context, presented, deviceName stri
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	tokenHash := HashToken(presented)
+
+	// Unlocked, and only to know which rows to lock. See the lock note above.
+	var userID uuid.UUID
+	var mintedBy *uuid.UUID
+	err = tx.QueryRow(ctx,
+		`SELECT user_id, minted_by_device FROM enrollment_tokens WHERE token_hash = $1`, tokenHash).
+		Scan(&userID, &mintedBy)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		s.logger.WarnContext(ctx, "enrollment refused", "reason", "unknown token")
+		return Enrollment{}, ErrUnauthorized
+	case err != nil:
+		return Enrollment{}, fmt.Errorf("store: redeem: %w", err)
+	}
+
+	// The user row, then the minter, then the token. A locking read returns the
+	// latest committed version, so what each one returns is still true at commit.
+	var deactivated *time.Time
+	var kind string
+	if err := tx.QueryRow(ctx,
+		`SELECT deactivated_at, kind FROM users WHERE id = $1 FOR SHARE`, userID).
+		Scan(&deactivated, &kind); err != nil {
+		return Enrollment{}, fmt.Errorf("store: redeem: lock user: %w", err)
+	}
+	var minterRevoked *time.Time
+	if mintedBy != nil {
+		if err := tx.QueryRow(ctx,
+			`SELECT revoked_at FROM devices WHERE id = $1 FOR SHARE`, *mintedBy).
+			Scan(&minterRevoked); err != nil {
+			return Enrollment{}, fmt.Errorf("store: redeem: lock minting device: %w", err)
+		}
+	}
+
 	var (
 		tokenID      uuid.UUID
-		userID       uuid.UUID
 		expiresAt    time.Time
 		redeemedAt   *time.Time
 		supersededAt *time.Time
@@ -574,16 +720,11 @@ func (s *Store) RedeemEnrollment(ctx context.Context, presented, deviceName stri
 	// FOR UPDATE is what makes single-use hold against two simultaneous
 	// redemptions rather than only against a later one. Both find the row; one
 	// waits; the loser then reads redeemed_at set and is refused.
-	err = tx.QueryRow(ctx, `
-		SELECT id, user_id, expires_at, redeemed_at, superseded_at
-		  FROM enrollment_tokens WHERE token_hash = $1 FOR UPDATE`,
-		HashToken(presented)).Scan(&tokenID, &userID, &expiresAt, &redeemedAt, &supersededAt)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		s.logger.WarnContext(ctx, "enrollment refused", "reason", "unknown token")
-		return Enrollment{}, ErrUnauthorized
-	case err != nil:
-		return Enrollment{}, fmt.Errorf("store: redeem: %w", err)
+	if err := tx.QueryRow(ctx, `
+		SELECT id, expires_at, redeemed_at, superseded_at
+		  FROM enrollment_tokens WHERE token_hash = $1 FOR UPDATE`, tokenHash).
+		Scan(&tokenID, &expiresAt, &redeemedAt, &supersededAt); err != nil {
+		return Enrollment{}, fmt.Errorf("store: redeem: lock token: %w", err)
 	}
 
 	now := ServerTime()
@@ -597,17 +738,6 @@ func (s *Store) RedeemEnrollment(ctx context.Context, presented, deviceName stri
 	case !expiresAt.After(now):
 		s.logger.WarnContext(ctx, "enrollment refused", "reason", "expired", "token_id", tokenID)
 		return Enrollment{}, ErrUnauthorized
-	}
-
-	// Read, not locked. See the lock note above.
-	var deactivated *time.Time
-	var kind string
-	if err := tx.QueryRow(ctx,
-		`SELECT deactivated_at, kind FROM users WHERE id = $1`, userID).
-		Scan(&deactivated, &kind); err != nil {
-		return Enrollment{}, fmt.Errorf("store: redeem: load user: %w", err)
-	}
-	switch {
 	case deactivated != nil:
 		s.logger.WarnContext(ctx, "enrollment refused", "reason", "account deactivated",
 			"token_id", tokenID, "user_id", userID)
@@ -617,6 +747,10 @@ func (s *Store) RedeemEnrollment(ctx context.Context, presented, deviceName stri
 		// bot an enrollment token, so reaching this means something else did.
 		s.logger.WarnContext(ctx, "enrollment refused", "reason", "not a person",
 			"token_id", tokenID, "user_id", userID)
+		return Enrollment{}, ErrUnauthorized
+	case minterRevoked != nil:
+		s.logger.WarnContext(ctx, "enrollment refused", "reason", "minting device revoked",
+			"token_id", tokenID, "user_id", userID, "minted_by_device", *mintedBy)
 		return Enrollment{}, ErrUnauthorized
 	}
 
@@ -647,8 +781,11 @@ func (s *Store) RedeemEnrollment(ctx context.Context, presented, deviceName stri
 	if err := tx.Commit(ctx); err != nil {
 		return Enrollment{}, fmt.Errorf("store: commit: %w", err)
 	}
-	s.logger.InfoContext(ctx, "device enrolled",
-		"token_id", tokenID, "user_id", userID, "device_id", deviceID)
+	enrolled := []any{"token_id", tokenID, "user_id", userID, "device_id", deviceID}
+	if mintedBy != nil {
+		enrolled = append(enrolled, "minted_by_device", *mintedBy)
+	}
+	s.logger.InfoContext(ctx, "device enrolled", enrolled...)
 	return Enrollment{UserID: userID, DeviceID: deviceID, Access: access, Refresh: refresh}, nil
 }
 
@@ -850,6 +987,11 @@ type DeviceRow struct {
 	Kind       *string
 	Client     *string
 	LastSeenAt *time.Time
+
+	// AddedBy is the device that minted the token this one enrolled with
+	// (CANT-366). Nil for an invitation, a host command, or a device enrolled
+	// before 0018. Derived from the token row, never stored on the device.
+	AddedBy *uuid.UUID
 }
 
 // DevicesFor lists one account's devices, oldest first, revoked ones included.
@@ -868,16 +1010,17 @@ type DeviceRow struct {
 // omitting them.
 func (s *Store) DevicesFor(ctx context.Context, userID uuid.UUID) ([]DeviceRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, created_at, revoked_at, kind, client, last_seen_at
-		  FROM devices
-		 WHERE user_id = $1
-		 ORDER BY created_at, id`, userID)
+		SELECT d.id, d.name, d.created_at, d.revoked_at, d.kind, d.client, d.last_seen_at, t.minted_by_device
+		  FROM devices d
+		  LEFT JOIN enrollment_tokens t ON t.redeemed_by_device = d.id
+		 WHERE d.user_id = $1
+		 ORDER BY d.created_at, d.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("store: devices for: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DeviceRow, error) {
 		var d DeviceRow
-		err := r.Scan(&d.ID, &d.Name, &d.CreatedAt, &d.RevokedAt, &d.Kind, &d.Client, &d.LastSeenAt)
+		err := r.Scan(&d.ID, &d.Name, &d.CreatedAt, &d.RevokedAt, &d.Kind, &d.Client, &d.LastSeenAt, &d.AddedBy)
 		return d, err
 	})
 	if err != nil {
