@@ -104,6 +104,10 @@ func mintEnrollmentHandler(d Deps, limiter *enrollLimiter) http.HandlerFunc {
 
 		// A bot takes nothing from the bucket, so it is answered 403 every time
 		// rather than 429 from the fourth. The refusal itself is the store's.
+		//
+		// A mint that then fails is charged too, and not refunded: a commit
+		// error does not say whether a token was written, and the limit is the
+		// one bound there is on minting.
 		if !caller.IsBot() {
 			if allowed, wait := limiter.allow(caller.UserID); !allowed {
 				secs := int64((wait + time.Second - 1) / time.Second)

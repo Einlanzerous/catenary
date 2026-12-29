@@ -73,9 +73,10 @@ var (
 	// ErrRateLimited is UNEMITTED BY THE SEND PATH. retry_after_sec travels end
 	// to end and the vector server_error_rate_limited stays satisfied, but no
 	// policy decides when a send raises it and no ticket on the board owns one.
-	// The one emitter is POST /link-previews (CANT-322), whose limiter is local
-	// to that endpoint and sets RetryAfterSec itself; it reads its code,
-	// retryable flag and status from this row rather than naming them.
+	// The two emitters are POST /link-previews (CANT-322) and POST
+	// /devices/enrollment (CANT-428), each with a limiter local to its endpoint
+	// that sets RetryAfterSec itself; they read the code, retryable flag and
+	// status from this row rather than naming them.
 	//
 	// The guard asserts the table is total over the causes the store can
 	// PRODUCE, not that every ErrorCode is reachable, so this staying unemitted
