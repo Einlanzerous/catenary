@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.31.0](https://github.com/Einlanzerous/catenary/compare/v0.30.1...v0.31.0) (2026-12-29)
+
+
+### Features
+
+* **store:** mint a device enrollment and refuse a dead minter (CANT-427) ([#330](https://github.com/Einlanzerous/catenary/issues/330)) ([e24f167](https://github.com/Einlanzerous/catenary/commit/e24f1673681fb5c686bde15b2a3988839292a59b))
+* **wire:** CANT-426 — define the add-a-device response and fields ([#329](https://github.com/Einlanzerous/catenary/issues/329)) ([06febe0](https://github.com/Einlanzerous/catenary/commit/06febe001e932fd1a0390e1df6a376703672aee6))
+
+
+### Bug Fixes
+
+* **client:** CANT-435 — a changed pair ends the dial wait ([#331](https://github.com/Einlanzerous/catenary/issues/331)) ([08d6329](https://github.com/Einlanzerous/catenary/commit/08d632949be3dc5e26092d3d7d771bbc83e49ecd))
+* **dart-client:** CANT-437 — a changed pair ends the dial wait in the Dart client ([#334](https://github.com/Einlanzerous/catenary/issues/334)) ([537a8ec](https://github.com/Einlanzerous/catenary/commit/537a8ec7ae33db4843ba5d4d9fd2c211beee64c7))
+* **web:** CANT-436 — a changed pair ends the dial wait in the web client ([#333](https://github.com/Einlanzerous/catenary/issues/333)) ([ac79e31](https://github.com/Einlanzerous/catenary/commit/ac79e31ee6f2d88ef8f58f548169c63722f21996))
+
 ## [0.30.1](https://github.com/Einlanzerous/catenary/compare/v0.30.0...v0.30.1) (2026-12-28)
 
 
