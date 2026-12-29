@@ -101,6 +101,8 @@ The last two are unreachable behind the generated decoder (`Seq` carries `minimu
 | `/refresh` answers `503` with no `retry` the client recognises, another 5xx, or a network error | an unknown outcome — §3 |
 | 401 on the WebSocket **upgrade** | **not an input.** A browser cannot see it, so no client may act on it: reconnect with backoff, and let the `/sync` beside the dial decide |
 
+**A changed pair ends the wait (CANT-368).** Each wait carries the one token it is waiting to get rid of, and only two kinds of wait carry one. **The backoff after a dial that never opened a socket carries the token that dial presented. The refused poll above (the dial's wait and the catch-up's) carries the token marked refused**, never the last one dialed. Every other wait carries none, the wait after a session that opened and after `error{internal}` included. A pending wait is ended, or not started, when **all three** hold: no socket is open, the wait carries a token, and the held access token differs from that token. It is asked when the wait is entered and when this context learns of a rotation, its own or one it finds under the lock. **It ends a wait and nothing else**: every gate still applies, the backoff ramp is not reset, and no request is added. It never applies with a socket open or in a terminal state. Each client counts the dial waits it skipped or ended as `dialsOnPairChange`.
+
 The deployed path runs through `cf-access-jwt` and `cf-access-guard`, so a 401 from a hop in front says nothing about the Catenary credential. **`refresh_expires_at` having passed is not by itself terminal** — that would be a terminal decision taken on the device clock with no round trip.
 
 ## 6 · What a terminal state is, and what ends it

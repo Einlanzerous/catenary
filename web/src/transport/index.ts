@@ -59,6 +59,8 @@ export {
   REFRESH_BACKOFF_CAP_MS,
 } from './hold'
 export type { HoldInput } from './hold'
+export { waitEnds } from './pairchange'
+export type { WaitInput } from './pairchange'
 export { refusedHoldAt } from './refused'
 export type { RefusedInput } from './refused'
 export {

@@ -36,14 +36,14 @@ void main() {
     expect(o.skipped, 0);
     expect(o.deferredKinds, isEmpty);
     expect(deferred, isEmpty);
-    expect(summary(o), matches(RegExp(r'^all green — \d+ decision vectors \+ 17 runner checks; none deferred$')));
+    expect(summary(o), matches(RegExp(r'^all green — \d+ decision vectors \+ 18 runner checks; none deferred$')));
     expect(lines.where((l) => l.startsWith('FAIL')), isEmpty);
   });
 
   test('it names every kind present in the file, and no other', () {
     final present = {for (final c in (vectors()['cases'] as List).cast<Json>()) c['kind'] as String};
     expect(kinds.toSet(), present);
-    expect(kinds, hasLength(13));
+    expect(kinds, hasLength(14));
   });
 
   test('it fails on a kind it does not name', () async {

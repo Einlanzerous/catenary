@@ -204,16 +204,39 @@ func (c *Client) waitWhileRefused(ctx context.Context, what withheld) bool {
 			return ctx.Err() == nil
 		}
 		c.mu.Lock()
+		// The token this poll is waiting to get rid of (CANT-368 ruling 2). Empty
+		// means the other loop saw a rotation and retired the mark since the
+		// predicate above was read: nothing is held any more, so ask again rather
+		// than sleep on a wait that carries no token.
+		refused := c.refusedToken
+		if refused == "" {
+			c.mu.Unlock()
+			continue
+		}
 		if what == withheldDial {
 			c.stats.DialsWithheld++
 		} else {
 			c.stats.SyncsWithheld++
 		}
 		c.mu.Unlock()
-		if !c.pause(ctx, c.backoffMax) {
+		waited := false
+		ended := c.unlessPairChanges(ctx, refused, func(wctx context.Context) {
+			waited = c.pause(wctx, c.backoffMax)
+		})
+		if ctx.Err() != nil || (!ended && !waited) {
 			return false
 		}
+		if ended && what == withheldDial {
+			c.countDialOnPairChange()
+		}
 	}
+}
+
+func (c *Client) countDialOnPairChange() {
+	c.mu.Lock()
+	c.stats.DialsOnPairChange++
+	c.mu.Unlock()
+	c.notify()
 }
 
 // pause waits d out, or until ctx ends, and reports whether it waited. It is the

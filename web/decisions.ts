@@ -43,6 +43,7 @@ import {
   resetsRamp,
   silentLogger,
   unitFromBytes,
+  waitEnds,
   type ChainLink,
   type Faults,
   type StoredCredential,
@@ -56,7 +57,7 @@ const VECTORS = resolve(process.cwd(), '..', 'internal', 'client', 'testdata', '
 
 const KINDS = [
   'close', 'threshold', 'due', 'delay', 'stamp', 'gate', 'hold', 'refused_hold', 'chain',
-  'backoff_reset', 'backoff_draw', 'backoff_jitter', 'backoff_advance',
+  'backoff_reset', 'backoff_draw', 'backoff_jitter', 'backoff_advance', 'wait_ends',
 ] as const
 
 interface Case {
@@ -217,6 +218,19 @@ function pure(c: Case, fns: CloseFns = shippedClose): string | null {
       only(i, 'in', ['nominal_ms', 'max_ms'])
       only(w, 'want', ['next_ms'])
       return same('next_ms', advance(required(i, 'nominal_ms') as number, required(i, 'max_ms') as number), required(w, 'next_ms'))
+    // CANT-368 ruling 2.
+    case 'wait_ends':
+      only(i, 'in', ['socket_open', 'waiting_token', 'held_token'])
+      only(w, 'want', ['ends'])
+      return same(
+        'ends',
+        waitEnds({
+          socketOpen: required(i, 'socket_open') as boolean,
+          waitingToken: required(i, 'waiting_token') as string | null,
+          heldToken: required(i, 'held_token') as string,
+        }),
+        required(w, 'ends'),
+      )
   }
   return `unknown kind ${c.kind}`
 }
