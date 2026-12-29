@@ -161,6 +161,23 @@ The directory must be **writable by `nobody`**, the image's user, and a director
 
 **A card may show a second host.** When the fetch's redirects left the pasted site, the card carries `final_host`, the host that actually served the page, and a client shows it after the host of the pasted URL (a shortener's card is titled and pictured by its target). When every hop stayed on the pasted site, or nothing redirected, the field is absent. Same site is decided once, at fetch time, and frozen with the card: two hosts are one site when they share a registrable domain (eTLD+1) from the public suffix list compiled into `golang.org/x/net/publicsuffix`. Where either host has none (an address literal, or a host that is itself a public suffix) they are compared whole after dropping a leading `www.`. No client carries a list or a rule.
 
+## Another device for someone already on Catenary
+
+This is an operator step, run on the host with Purser 0.21.0 or later. `purser invite` cannot do it: it skips a Catenary account that is already active and issues no token. `purser reissue` issues one, for a person who wants a second device or who has no signed-in device left.
+
+```bash
+umask 077; docker exec purser purser reissue --email <email> --to catenary > <file>
+```
+
+`<email>` is the address Purser records for the person. Make `<file>` a new file: `umask` sets the mode only of a file the shell creates. The file receives the message for the person, which is the only place the token appears, and the operator's notes go to the terminal. Give the message to that person and nobody else, because the token enrolls a device as them, then delete the file. They paste the token on the new device's sign-in screen. `--deliver email` mails it to them instead (without the redirect), where Purser has SMTP configured.
+
+- It acts at once. There is no preview and no `--apply`.
+- **The new token replaces any unused invitation they have.** Devices already enrolled are not touched, so a lost or stolen one still has to be revoked from the account view.
+- The token is single use and expires; the message says when.
+- It refuses, before asking for a token, if Purser has no such person or no Catenary account for them, if its record of the account is not active, if Catenary does not report an active account at that address or reports a different one, if Catenary cannot be asked, or if Purser's Catenary connector is not configured. The reason is printed and `<file>` is left empty. Where Purser records no Catenary account, use `purser invite`. Where the refusal names `purser audit --email <email>`, run that next; it only reads.
+- An error after that point means no token reached the person, and an earlier unused invitation may already be replaced. Do what the error says: run `purser audit --email <email>`, or run the command again.
+- **Do not run it while the same person is being offboarded.** An offboard that lands between the check and the token request is undone in Catenary, because that request reactivates a deactivated account. No token is delivered if Catenary's answer shows the reactivation, and `purser audit` after an offboard finds it.
+
 ## The routing split, and why it is not symmetric
 
 **`/admin` behind Access; the socket and `/sync` never.** Cloudflare Access is a
