@@ -718,9 +718,31 @@
       "column": "last_seen_at",
       "note": "Written by Store.Authenticate at five-minute precision. Absent means never seen."
     },
+    "Device.added_by": {
+      "kind": "derived",
+      "note": "The minting device of the token this device redeemed: enrollment_tokens joined on redeemed_by_device to the minter recorded on the same row, so nothing is stored twice. The minter column arrives with the store work (CANT-427); until the server records it, this field is never served."
+    },
     "DeviceListResponse.devices": {
       "kind": "derived",
       "note": "The caller's own devices, read per request and scoped to their account by the credential rather than by anything in the request. Derived rather than a column for the same reason SyncResponse.messages is: it is a page assembled at serve time, not a stored array."
+    },
+    "DeviceListResponse.can_add_device": {
+      "kind": "derived",
+      "note": "Whether the mint route is registered on this server and the caller is a person. From configuration and the credential, never stored. The route arrives with CANT-428; until then this field is never served."
+    },
+    "DeviceEnrollmentResponse.enrollment_token": {
+      "kind": "derived",
+      "note": "RETURNED ONCE, NEVER STORED. enrollment_tokens.token_hash holds this string's SHA-256 and nothing anywhere holds the string, as for EnrollRequest.enrollment_token."
+    },
+    "DeviceEnrollmentResponse.enrollment_expires_at": {
+      "kind": "column",
+      "table": "enrollment_tokens",
+      "column": "expires_at",
+      "note": "The minted row's expiry, served so a client never hard-codes the lifetime."
+    },
+    "DeviceEnrollmentResponse.link": {
+      "kind": "derived",
+      "note": "The server's configured origin plus the token above, assembled at mint time. Never stored, since it contains the plaintext token."
     },
     "DevicePatchRequest.name": {
       "kind": "column",

@@ -53,7 +53,7 @@ const classify = () => JSON.parse(execFileSync(process.execPath, [GEN, '--classi
 test('today\'s schema classifies exactly as the CANT-74 plan says', () => {
   const c = classify()
   assert.deepEqual(c.serverRoots,
-    ['ServerFrame', 'SyncResponse', 'EnrollResponse', 'RefreshResponse', 'DeviceListResponse', 'DeviceRevokeOthersResponse', 'RosterResponse', 'LinkPreviewResponse'])
+    ['ServerFrame', 'SyncResponse', 'EnrollResponse', 'RefreshResponse', 'DeviceListResponse', 'DeviceRevokeOthersResponse', 'RosterResponse', 'LinkPreviewResponse', 'DeviceEnrollmentResponse'])
   assert.deepEqual(c.clientRoots,
     ['ClientFrame', 'EnrollRequest', 'RefreshRequest', 'MessageSendRequest', 'DirectConversationRequest', 'CreateGroupRequest', 'LinkPreviewRequest', 'DevicePatchRequest', 'PushTokenRequest', 'ConversationMuteRequest'])
   // Every unreferenced $defs entry is a root, and every root is unreferenced.

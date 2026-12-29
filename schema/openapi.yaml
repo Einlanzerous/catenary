@@ -908,7 +908,7 @@ components:
       description: |2-
         `POST /enroll` — a new install redeeming its enrollment token. The only unauthenticated credential-minting request this service has.
 
-        CANT-28. Every refusal of it answers identically — unknown token, expired, already redeemed, deactivated account — so that a prober learns nothing from the response about which of those it hit. The log distinguishes all four.
+        CANT-28. Every refusal of it answers identically — unknown token, expired, already redeemed, deactivated account — so that a prober learns nothing from the response about which of those it hit. A server that issues tokens to signed-in devices (`DeviceEnrollmentResponse`) MUST also refuse one whose minting device has since been revoked, with that same answer (CANT-366). The log distinguishes the causes.
     EnrollResponse:
       type: "object"
       additionalProperties: false
@@ -1000,6 +1000,8 @@ components:
           description: "A short label the install gave for itself on its last launch, such as `FIREFOX · LINUX` or `CATENARY 0.9`, for the person's own device list. Self-reported, display-only and length-bounded by server policy (`MaxDeviceClientBytes`, not a protocol invariant). Absent means never reported."
         last_seen_at:
           "$ref": "#/components/schemas/Timestamp"
+        added_by:
+          "$ref": "#/components/schemas/Uuid"
       description: |2-
         One device on an account, as its owner sees it.
 
@@ -1017,10 +1019,36 @@ components:
           items:
             "$ref": "#/components/schemas/Device"
           description: "Every device on the CALLER'S OWN account, oldest first, revoked ones included. Never another account's: this is a self-service surface and the caller's identity comes from the credential, never from anything in the request."
+        can_add_device:
+          type: "boolean"
+          description: "True when this server would let this caller mint a token with `POST /devices/enrollment`. ABSENT or false means no, which is what a server without the route, or with it switched off, answers by omitting the field. A client offers an add-a-device control only when this is true, and MUST NOT call that route to find out, because a call that succeeds mints a real token and replaces any unused one. It takes the value from each list it reads, so a later list that omits it withdraws an earlier true; nothing re-emits it over the socket and `/sync` does not carry it (CANT-366)."
       description: |2-
         `GET /devices` — the caller's own devices.
 
         EMPTY IS AN ORDINARY ANSWER, not an error. A bot has no device and never enrolls one, so a bot token gets `{"devices": []}` rather than a refusal — a caller with nothing to list is a different thing from a caller who may not look.
+    DeviceEnrollmentResponse:
+      type: "object"
+      additionalProperties: false
+      required:
+        - "enrollment_token"
+        - "enrollment_expires_at"
+        - "link"
+      properties:
+        enrollment_token:
+          "$ref": "#/components/schemas/Token"
+        enrollment_expires_at:
+          "$ref": "#/components/schemas/Timestamp"
+        link:
+          type: "string"
+          description: "The same token as an invitation link, `<origin>/#enroll=<token>`, meant to be copied to the new install. `<origin>` is an `https` origin the server is configured with, never one taken from the request, because the host a browser reached the server on may not be one a phone can use. The token is in the fragment, which is not sent in an HTTP request."
+      description: |2-
+        `POST /devices/enrollment` — a signed-in person asking for a token that enrolls another device on their own account. CANT-366.
+
+        THIS DEFINES THE ANSWER, NOT THAT A GIVEN SERVER OFFERS THE ROUTE. `DeviceListResponse.can_add_device` is how a client learns that.
+
+        A SERVER THAT OFFERS IT MUST take the account and the minting device from the access token and nothing else, so the request has no body and cannot name another person; make the token single-use; replace any unused enrollment token that person had, a pending invitation included; and answer with `Cache-Control: no-store`.
+
+        BOTH THE TOKEN AND THE LINK ARE CREDENTIALS: whoever redeems one enrolls as that person. A client MUST NOT write either to storage, a log, a URL it navigates to, or its outbox.
     DevicePatchRequest:
       type: "object"
       additionalProperties: false

@@ -2082,17 +2082,22 @@ final class SyncResponse {
 ///
 /// CANT-28. Every refusal of it answers identically — unknown token, expired, already
 /// redeemed, deactivated account — so that a prober learns nothing from the response
-/// about which of those it hit. The log distinguishes all four.
+/// about which of those it hit. A server that issues tokens to signed-in devices
+/// (`DeviceEnrollmentResponse`) MUST also refuse one whose minting device has since
+/// been revoked, with that same answer (CANT-366). The log distinguishes the causes.
 final class EnrollRequest {
   const EnrollRequest({
     required this.enrollmentToken,
     required this.deviceName,
   });
 
-  /// The bootstrap credential, issued by Purser's Provision and redeemable exactly once.
-  /// R6: at provisioning time the person has zero devices, so this is the only credential
-  /// that can exist — and it is one string, which is what lets Purser stay out of the
-  /// device model entirely.
+  /// The bootstrap credential, redeemable exactly once. It is issued through the
+  /// provisioning surface (Purser's Provision, or a host command) — R6: at provisioning
+  /// time the person has zero devices, so this is the only credential that can exist —
+  /// and it is one string, which is what lets Purser stay out of the device model
+  /// entirely. A server that offers `POST /devices/enrollment` also issues one to a
+  /// signed-in person adding a device (`DeviceEnrollmentResponse.enrollment_token`); it
+  /// is redeemed the same way.
   final Token enrollmentToken;
 
   /// What this install should be called in the device list. A revocation list is unusable
@@ -2344,6 +2349,7 @@ final class Device {
     this.kind,
     this.client,
     this.lastSeenAt,
+    this.addedBy,
   });
 
   /// This install's identity, minted at enrollment and stable for its life. It is what
@@ -2395,6 +2401,14 @@ final class Device {
   /// the device is idle.
   final Timestamp? lastSeenAt;
 
+  /// The `id` of the device that asked for the token this device enrolled with, through
+  /// `POST /devices/enrollment`. It is a device on the same account, so it is in the same
+  /// list, revoked ones included. Fixed at enrollment. ABSENT for a device enrolled with
+  /// a token from the provisioning surface or a host command, for one enrolled before the
+  /// server recorded this, and from a server that does not record it, so absence says
+  /// nothing about who enrolled the device and a client draws nothing for it (CANT-366).
+  final Uuid? addedBy;
+
   factory Device.fromJson(Object? v, [String p = "Device"]) {
     final o = _obj(v, p);
     return Device(
@@ -2405,6 +2419,7 @@ final class Device {
       kind: o["kind"] == null ? null : DeviceKind.fromWire(o["kind"], '${p}.kind'),
       client: o["client"] == null ? null : _str(o["client"], '${p}.client'),
       lastSeenAt: o["last_seen_at"] == null ? null : _asTimestamp(o["last_seen_at"], '${p}.last_seen_at'),
+      addedBy: o["added_by"] == null ? null : _asUuid(o["added_by"], '${p}.added_by'),
     );
   }
 
@@ -2416,6 +2431,7 @@ final class Device {
     "kind": kind == null ? null : kind!.wire,
     "client": client == null ? null : client!,
     "last_seen_at": lastSeenAt == null ? null : lastSeenAt!,
+    "added_by": addedBy == null ? null : addedBy!,
   });
 }
 
@@ -2427,6 +2443,7 @@ final class Device {
 final class DeviceListResponse {
   const DeviceListResponse({
     required this.devices,
+    this.canAddDevice,
   });
 
   /// Every device on the CALLER'S OWN account, oldest first, revoked ones included. Never
@@ -2434,15 +2451,80 @@ final class DeviceListResponse {
   /// from the credential, never from anything in the request.
   final List<Device> devices;
 
+  /// True when this server would let this caller mint a token with `POST
+  /// /devices/enrollment`. ABSENT or false means no, which is what a server without the
+  /// route, or with it switched off, answers by omitting the field. A client offers an
+  /// add-a-device control only when this is true, and MUST NOT call that route to find
+  /// out, because a call that succeeds mints a real token and replaces any unused one. It
+  /// takes the value from each list it reads, so a later list that omits it withdraws an
+  /// earlier true; nothing re-emits it over the socket and `/sync` does not carry it
+  /// (CANT-366).
+  final bool? canAddDevice;
+
   factory DeviceListResponse.fromJson(Object? v, [String p = "DeviceListResponse"]) {
     final o = _obj(v, p);
     return DeviceListResponse(
       devices: o["devices"] == null ? _bad('${p}.devices', 'required field is missing') : [for (final (i, x) in _arr(o["devices"], '${p}.devices').indexed) Device.fromJson(x, '${p}.devices[${i}]')],
+      canAddDevice: o["can_add_device"] == null ? null : _bool(o["can_add_device"], '${p}.can_add_device'),
     );
   }
 
   Map<String, dynamic> toJson() => _compact({
     "devices": [for (final x in devices) x.toJson()],
+    "can_add_device": canAddDevice == null ? null : canAddDevice!,
+  });
+}
+
+/// `POST /devices/enrollment` — a signed-in person asking for a token that enrolls
+/// another device on their own account. CANT-366.
+///
+/// THIS DEFINES THE ANSWER, NOT THAT A GIVEN SERVER OFFERS THE ROUTE.
+/// `DeviceListResponse.can_add_device` is how a client learns that.
+///
+/// A SERVER THAT OFFERS IT MUST take the account and the minting device from the access
+/// token and nothing else, so the request has no body and cannot name another person;
+/// make the token single-use; replace any unused enrollment token that person had, a
+/// pending invitation included; and answer with `Cache-Control: no-store`.
+///
+/// BOTH THE TOKEN AND THE LINK ARE CREDENTIALS: whoever redeems one enrolls as that
+/// person. A client MUST NOT write either to storage, a log, a URL it navigates to, or
+/// its outbox.
+final class DeviceEnrollmentResponse {
+  const DeviceEnrollmentResponse({
+    required this.enrollmentToken,
+    required this.enrollmentExpiresAt,
+    required this.link,
+  });
+
+  /// The new device's enrollment token, redeemed at `POST /enroll` as
+  /// `EnrollRequest.enrollment_token`. Returned in this response and nowhere else: the
+  /// server keeps only its hash, so a person who loses it mints another.
+  final Token enrollmentToken;
+
+  /// When the token stops being redeemable. A client renders the time left from this and
+  /// never from a lifetime of its own.
+  final Timestamp enrollmentExpiresAt;
+
+  /// The same token as an invitation link, `<origin>/#enroll=<token>`, meant to be copied
+  /// to the new install. `<origin>` is an `https` origin the server is configured with,
+  /// never one taken from the request, because the host a browser reached the server on
+  /// may not be one a phone can use. The token is in the fragment, which is not sent in
+  /// an HTTP request.
+  final String link;
+
+  factory DeviceEnrollmentResponse.fromJson(Object? v, [String p = "DeviceEnrollmentResponse"]) {
+    final o = _obj(v, p);
+    return DeviceEnrollmentResponse(
+      enrollmentToken: o["enrollment_token"] == null ? _bad('${p}.enrollment_token', 'required field is missing') : _asToken(o["enrollment_token"], '${p}.enrollment_token'),
+      enrollmentExpiresAt: o["enrollment_expires_at"] == null ? _bad('${p}.enrollment_expires_at', 'required field is missing') : _asTimestamp(o["enrollment_expires_at"], '${p}.enrollment_expires_at'),
+      link: o["link"] == null ? _bad('${p}.link', 'required field is missing') : _str(o["link"], '${p}.link'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => _compact({
+    "enrollment_token": enrollmentToken,
+    "enrollment_expires_at": enrollmentExpiresAt,
+    "link": link,
   });
 }
 
@@ -2809,6 +2891,7 @@ const Map<String, WireCodec> codecs = {
   "RefreshResponse": WireCodec(RefreshResponse.fromJson, _encRefreshResponse),
   "Device": WireCodec(Device.fromJson, _encDevice),
   "DeviceListResponse": WireCodec(DeviceListResponse.fromJson, _encDeviceListResponse),
+  "DeviceEnrollmentResponse": WireCodec(DeviceEnrollmentResponse.fromJson, _encDeviceEnrollmentResponse),
   "DevicePatchRequest": WireCodec(DevicePatchRequest.fromJson, _encDevicePatchRequest),
   "DeviceRevokeOthersResponse": WireCodec(DeviceRevokeOthersResponse.fromJson, _encDeviceRevokeOthersResponse),
   "ConversationMuteRequest": WireCodec(ConversationMuteRequest.fromJson, _encConversationMuteRequest),
@@ -2857,6 +2940,7 @@ Map<String, dynamic> _encRefreshRequest(Object v) => (v as RefreshRequest).toJso
 Map<String, dynamic> _encRefreshResponse(Object v) => (v as RefreshResponse).toJson();
 Map<String, dynamic> _encDevice(Object v) => (v as Device).toJson();
 Map<String, dynamic> _encDeviceListResponse(Object v) => (v as DeviceListResponse).toJson();
+Map<String, dynamic> _encDeviceEnrollmentResponse(Object v) => (v as DeviceEnrollmentResponse).toJson();
 Map<String, dynamic> _encDevicePatchRequest(Object v) => (v as DevicePatchRequest).toJson();
 Map<String, dynamic> _encDeviceRevokeOthersResponse(Object v) => (v as DeviceRevokeOthersResponse).toJson();
 Map<String, dynamic> _encConversationMuteRequest(Object v) => (v as ConversationMuteRequest).toJson();

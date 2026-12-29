@@ -1062,14 +1062,14 @@
       "properties": {
         "enrollment_token": {
           "$ref": "#/$defs/Token",
-          "description": "The bootstrap credential, issued by Purser's Provision and redeemable exactly once. R6: at provisioning time the person has zero devices, so this is the only credential that can exist — and it is one string, which is what lets Purser stay out of the device model entirely."
+          "description": "The bootstrap credential, redeemable exactly once. It is issued through the provisioning surface (Purser's Provision, or a host command) — R6: at provisioning time the person has zero devices, so this is the only credential that can exist — and it is one string, which is what lets Purser stay out of the device model entirely. A server that offers `POST /devices/enrollment` also issues one to a signed-in person adding a device (`DeviceEnrollmentResponse.enrollment_token`); it is redeemed the same way."
         },
         "device_name": {
           "type": "string",
           "description": "What this install should be called in the device list. A revocation list is unusable if the rows do not say which phone they are, which is why `devices.name` is NOT NULL and why this is required rather than defaulted server-side to something like \"unknown device\".\n\nNot length-bounded here, on purpose rather than by a gap: CANT-106 closed the hole this paragraph used to describe, where a property-level `minLength` would have been silently ignored — the generators now enforce `pattern`, `minimum`, `maximum`, `minLength` and `maxLength` on an object property exactly as they already did on a named alias like `Token`. Putting a bound on the wire now means every language enforces it forever, which is the wrong home for `MaxDeviceNameBytes` (`internal/store/tokens.go`): a server policy number, not a protocol invariant, free to change without touching this schema or `x-wire-version`. The bound stays a server refusal with a test behind it instead."
         }
       },
-      "description": "`POST /enroll` — a new install redeeming its enrollment token. The only unauthenticated credential-minting request this service has.\n\nCANT-28. Every refusal of it answers identically — unknown token, expired, already redeemed, deactivated account — so that a prober learns nothing from the response about which of those it hit. The log distinguishes all four."
+      "description": "`POST /enroll` — a new install redeeming its enrollment token. The only unauthenticated credential-minting request this service has.\n\nCANT-28. Every refusal of it answers identically — unknown token, expired, already redeemed, deactivated account — so that a prober learns nothing from the response about which of those it hit. A server that issues tokens to signed-in devices (`DeviceEnrollmentResponse`) MUST also refuse one whose minting device has since been revoked, with that same answer (CANT-366). The log distinguishes the causes."
     },
     "EnrollResponse": {
       "type": "object",
@@ -1202,6 +1202,10 @@
         "last_seen_at": {
           "$ref": "#/$defs/Timestamp",
           "description": "When this device last authenticated, to a precision of five minutes: the server writes it at most once per five minutes per device. Absent means never seen. A client holding a Device refreshes this by re-reading `GET /devices`; nothing re-emits it over the socket and `/sync` does not carry it, so a held value is at most the time since the client's last read plus five minutes old, and a bootstrap is simply a fresh `GET /devices`. A client must not treat a stale value as a claim that the device is idle."
+        },
+        "added_by": {
+          "$ref": "#/$defs/Uuid",
+          "description": "The `id` of the device that asked for the token this device enrolled with, through `POST /devices/enrollment`. It is a device on the same account, so it is in the same list, revoked ones included. Fixed at enrollment. ABSENT for a device enrolled with a token from the provisioning surface or a host command, for one enrolled before the server recorded this, and from a server that does not record it, so absence says nothing about who enrolled the device and a client draws nothing for it (CANT-366)."
         }
       },
       "description": "One device on an account, as its owner sees it.\n\nREVOKED DEVICES ARE IN THE LIST, and that is deliberate. A device row is never deleted — `devices.revoked_at` is a column precisely so that \"was this device ever revoked, and when?\" can be answered afterwards — so hiding revoked rows would discard the history the column exists to keep. A client renders them as revoked rather than omitting them.\n\nNO CREDENTIAL APPEARS HERE. A device is identified by its id; its tokens are never served, listed or counted."
@@ -1219,9 +1223,37 @@
             "$ref": "#/$defs/Device"
           },
           "description": "Every device on the CALLER'S OWN account, oldest first, revoked ones included. Never another account's: this is a self-service surface and the caller's identity comes from the credential, never from anything in the request."
+        },
+        "can_add_device": {
+          "type": "boolean",
+          "description": "True when this server would let this caller mint a token with `POST /devices/enrollment`. ABSENT or false means no, which is what a server without the route, or with it switched off, answers by omitting the field. A client offers an add-a-device control only when this is true, and MUST NOT call that route to find out, because a call that succeeds mints a real token and replaces any unused one. It takes the value from each list it reads, so a later list that omits it withdraws an earlier true; nothing re-emits it over the socket and `/sync` does not carry it (CANT-366)."
         }
       },
       "description": "`GET /devices` — the caller's own devices.\n\nEMPTY IS AN ORDINARY ANSWER, not an error. A bot has no device and never enrolls one, so a bot token gets `{\"devices\": []}` rather than a refusal — a caller with nothing to list is a different thing from a caller who may not look."
+    },
+    "DeviceEnrollmentResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enrollment_token",
+        "enrollment_expires_at",
+        "link"
+      ],
+      "properties": {
+        "enrollment_token": {
+          "$ref": "#/$defs/Token",
+          "description": "The new device's enrollment token, redeemed at `POST /enroll` as `EnrollRequest.enrollment_token`. Returned in this response and nowhere else: the server keeps only its hash, so a person who loses it mints another."
+        },
+        "enrollment_expires_at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the token stops being redeemable. A client renders the time left from this and never from a lifetime of its own."
+        },
+        "link": {
+          "type": "string",
+          "description": "The same token as an invitation link, `<origin>/#enroll=<token>`, meant to be copied to the new install. `<origin>` is an `https` origin the server is configured with, never one taken from the request, because the host a browser reached the server on may not be one a phone can use. The token is in the fragment, which is not sent in an HTTP request."
+        }
+      },
+      "description": "`POST /devices/enrollment` — a signed-in person asking for a token that enrolls another device on their own account. CANT-366.\n\nTHIS DEFINES THE ANSWER, NOT THAT A GIVEN SERVER OFFERS THE ROUTE. `DeviceListResponse.can_add_device` is how a client learns that.\n\nA SERVER THAT OFFERS IT MUST take the account and the minting device from the access token and nothing else, so the request has no body and cannot name another person; make the token single-use; replace any unused enrollment token that person had, a pending invitation included; and answer with `Cache-Control: no-store`.\n\nBOTH THE TOKEN AND THE LINK ARE CREDENTIALS: whoever redeems one enrolls as that person. A client MUST NOT write either to storage, a log, a URL it navigates to, or its outbox."
     },
     "DevicePatchRequest": {
       "type": "object",

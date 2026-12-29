@@ -1367,6 +1367,27 @@
       }
     },
     {
+      "name": "device_enrollment_response",
+      "kind": "DeviceEnrollmentResponse",
+      "expect": "roundtrip",
+      "why": "CANT-366. The answer to minting a token for another device: the token, when it dies, and the same token as an invitation link. All three are required, and the link's fragment carries the token unaltered.",
+      "json": {
+        "enrollment_token": "enrollment_token_FIXTURE_not_a_real_secret_",
+        "enrollment_expires_at": "2026-12-29T09:25:00.000Z",
+        "link": "https://chat.example.invalid/#enroll=enrollment_token_FIXTURE_not_a_real_secret_"
+      }
+    },
+    {
+      "name": "reject_device_enrollment_response_without_token",
+      "kind": "DeviceEnrollmentResponse",
+      "expect": "reject",
+      "why": "CANT-366. A link and an expiry with no bare token. The token is what `POST /enroll` takes, so a client that accepted this would have nothing to show a person whose sign-in field wants the token alone. A missing required field is a decode failure in every language.",
+      "json": {
+        "enrollment_expires_at": "2026-12-29T09:25:00.000Z",
+        "link": "https://chat.example.invalid/#enroll=enrollment_token_FIXTURE_not_a_real_secret_"
+      }
+    },
+    {
       "name": "device_list_response",
       "kind": "DeviceListResponse",
       "expect": "roundtrip",
@@ -1452,6 +1473,43 @@
             "kind": "unknown"
           }
         ]
+      }
+    },
+    {
+      "name": "device_list_response_added_by",
+      "kind": "DeviceListResponse",
+      "expect": "roundtrip",
+      "why": "CANT-366. A device added from another one on the account names it in `added_by`; the adding device, enrolled by an invitation, has the field ABSENT. A decoder that emitted null for the second would make absent and null two states.",
+      "json": {
+        "devices": [
+          {
+            "id": "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+            "name": "Pixel 8 Pro",
+            "created_at": "2026-08-01T09:14:22.000Z"
+          },
+          {
+            "id": "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b",
+            "name": "Framework 13",
+            "created_at": "2026-12-29T09:16:30.000Z",
+            "added_by": "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "device_list_response_can_add_device",
+      "kind": "DeviceListResponse",
+      "expect": "roundtrip",
+      "why": "CANT-366. A server that would let this caller mint a token says so beside the list. The older device vectors omit the field and stay valid, which is what an older server sends.",
+      "json": {
+        "devices": [
+          {
+            "id": "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+            "name": "Pixel 8 Pro",
+            "created_at": "2026-08-01T09:14:22.000Z"
+          }
+        ],
+        "can_add_device": true
       }
     },
     {
