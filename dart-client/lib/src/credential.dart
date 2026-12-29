@@ -75,6 +75,10 @@ abstract interface class CredentialHost {
 
   /// Something the status reports changed.
   void notify();
+
+  /// This context has learned that the held access token changed: its own
+  /// rotation, or one it found in the store (CANT-368 ruling 2).
+  void pairChanged();
 }
 
 /// The seam the credential layer fills in. Every method is called where Go
@@ -98,6 +102,14 @@ abstract interface class CredentialSeam {
   /// Read synchronously for the status and for every trigger the refused wait
   /// suppresses (wake signals, the policy catch-up, `catchUp()`, `retryNow()`).
   bool get refused;
+
+  /// The token marked refused, for the refused poll's wait to carry (CANT-368);
+  /// null for none.
+  String? get refusedMark;
+
+  /// The access token this context last read or wrote, without a read; null
+  /// where it cannot say, which ends no wait.
+  String? get heldToken;
 
   /// The proactive refresh before a dial (`refreshDueWhenAllowed`): bounded by
   /// CANT-127's suppressors.
@@ -143,6 +155,12 @@ final class HeldCredential implements CredentialSeam {
 
   @override
   bool get refused => false;
+
+  @override
+  String? get refusedMark => null;
+
+  @override
+  String? get heldToken => null;
 
   @override
   Future<void> beforeDial() async {}

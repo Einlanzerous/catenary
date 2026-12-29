@@ -366,6 +366,9 @@ final class VectorDrop implements Exception {
 /// The host a chain transcript attaches: it records the terminals entered,
 /// which is the only place a credential terminal is announced.
 final class _Terminals implements CredentialHost {
+  @override
+  void pairChanged() {}
+
   const _Terminals(this._entered);
 
   final List<Terminal> _entered;

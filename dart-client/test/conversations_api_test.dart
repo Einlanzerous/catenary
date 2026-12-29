@@ -145,6 +145,12 @@ final class _Refreshing implements CredentialSeam {
   Future<bool> withholdSync() async => false;
   @override
   bool get refused => false;
+
+  @override
+  String? get refusedMark => null;
+
+  @override
+  String? get heldToken => null;
   @override
   Future<void> beforeDial() async {}
   @override
