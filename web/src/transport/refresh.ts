@@ -169,7 +169,17 @@ export class RefreshingCredential implements CredentialSeam {
   /** The record as last read or written. AUTHORITATIVE DECISIONS RE-READ THE
    *  STORE; this is for the synchronous questions — `refused()` and `status()`
    *  — which may lag another context's write by one dial interval at most. */
-  private rec: StoredCredential | null = null
+  private cached: StoredCredential | null = null
+  private get rec(): StoredCredential | null {
+    return this.cached
+  }
+  /** Every read and write of the record lands here, so this is where a context
+   *  learns of a rotation, its own or another's (CANT-368 ruling 2). */
+  private set rec(next: StoredCredential | null) {
+    const was = this.cached?.accessToken
+    this.cached = next
+    if (was !== undefined && next && next.accessToken !== was) this.host?.pairChanged?.()
+  }
   /** When CATENARY ITSELF last answered THIS context (Go's `answeredAt`). Per
    *  context and in memory on purpose: a relaunch, a second tab and a push
    *  worker are one property — a context that has heard nothing is closed. */
@@ -238,6 +248,14 @@ export class RefreshingCredential implements CredentialSeam {
 
   refused(): boolean {
     return this.refusedNow(false)
+  }
+
+  refusedMark(): string | null {
+    return this.refusedToken
+  }
+
+  heldToken(): string | null {
+    return this.rec?.accessToken ?? null
   }
 
   /** Go's `Run` calling `refreshDueWhenAllowed`: the proactive refresh, bounded

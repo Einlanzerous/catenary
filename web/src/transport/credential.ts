@@ -54,6 +54,9 @@ export interface CredentialHost {
   notify(): void
   /** A request of this layer's met the edge's sign-in wall (CANT-400). */
   edgeAuthRequired(): void
+  /** This context has learned that the held access token changed: its own
+   *  rotation, or one it found in the store (CANT-368 ruling 2). */
+  pairChanged?(): void
 }
 
 /**
@@ -76,6 +79,12 @@ export interface CredentialSeam {
    *  refused wait suppresses (wake signals, the policy catch-up, `catchUp()`,
    *  `retryNow()`). */
   refused(): boolean
+  /** The token marked refused, for the refused poll's wait to carry (CANT-368);
+   *  null for none. */
+  refusedMark(): string | null
+  /** The access token this context last read or wrote, without a read; null
+   *  where it cannot say, which ends no wait. */
+  heldToken(): string | null
   /** The proactive refresh before a dial (`refreshDueWhenAllowed`): bounded by
    *  CANT-127's suppressors. */
   beforeDial(): Promise<void>
@@ -104,6 +113,8 @@ export function heldCredential(credential: Credential | (() => Credential | Prom
     withholdDial: async () => false,
     withholdSync: async () => false,
     refused: () => false,
+    refusedMark: () => null,
+    heldToken: () => null,
     beforeDial: async () => {},
     refreshIfDue: async () => {},
     onSyncUnauthorized: async () => false,

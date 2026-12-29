@@ -49,6 +49,7 @@ import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, advance, jitteredWait, resetsRamp, unit
 import { CatchUp } from './catchup'
 import { type CloseVerdict, classifyClose, closeStatusKey } from './closes'
 import { type Credential, type CredentialSeam, isCatenaryUnauthorized } from './credential'
+import { waitEnds } from './pairchange'
 import { EDGE_RELOAD_MIN_INTERVAL_MS, type EdgePage, browserEdgePage, edgeAwareFetch } from './edge'
 import { type Faults, NO_FAULTS } from './faults'
 import { Heartbeat } from './heartbeat'
@@ -217,7 +218,7 @@ export function createTransport(cfg: TransportConfig): Transport {
   return new SocketTransport(cfg)
 }
 
-type DialWaitResult = 'elapsed' | 'early' | 'retryNow' | 'stopped'
+type DialWaitResult = 'elapsed' | 'early' | 'retryNow' | 'pairChanged' | 'stopped'
 
 /** A session's end, with what the session loop needs beyond the public fact. */
 type DialEnd = SessionEnd & {
@@ -291,7 +292,12 @@ class SocketTransport implements Transport {
   private stats: Stats = emptyStats()
   private attempt = 0
   private nextDialAt: number | null = null
-  private dialWait: { atMax: boolean; resolve(r: DialWaitResult): void } | null = null
+  /** `waiting` is the token the wait is waiting to get rid of (CANT-368): a
+   *  dial's that never opened, or the refused one for the refused poll. Null for
+   *  every other wait, `error{internal}`'s included. */
+  private dialWait: { atMax: boolean; waiting: string | null; resolve(r: DialWaitResult): void } | null = null
+  /** The token the last dial presented; null when it got no socket to present on. */
+  private presented: string | null = null
   private lastEarlyDialAt: number | null = null
   private lastPolicyAt: number | null = null
 
@@ -373,6 +379,8 @@ class SocketTransport implements Transport {
       sessionReady: () => this.ready,
       tokenRefused: () => this.cred.refused(),
       withholdSync: () => this.cred.withholdSync(),
+      refusedMark: () => this.cred.refusedMark(),
+      waitEnds: (waitingToken) => this.waitEnds(waitingToken),
       settled: () => this.settled(),
       fetchPage: (after) => this.fetchPage(after, syncLimit),
       applyPage: (page, epoch) => this.applyPage(page, epoch),
@@ -383,7 +391,25 @@ class SocketTransport implements Transport {
       terminal: (t) => this.enterTerminal(t),
       notify: () => this.notify(),
       edgeAuthRequired: () => this.edgeAuthRequired(),
+      pairChanged: () => this.pairChanged(),
     })
+  }
+
+  /** CANT-368 ruling 2, asked of one wait now. */
+  private waitEnds(waitingToken: string | null): boolean {
+    const heldToken = this.cred.heldToken()
+    return heldToken !== null && waitEnds({ socketOpen: this.conn !== null, waitingToken, heldToken })
+  }
+
+  /** A rotation this context learned of. Every pending wait is judged here,
+   *  before any of them resumes. */
+  private pairChanged(): void {
+    const dial = this.dialWait
+    if (dial && this.waitEnds(dial.waiting)) {
+      this.stats.dialsOnPairChange++
+      dial.resolve('pairChanged')
+    }
+    this.catchup.pairChanged()
   }
 
   // --- the public surface ------------------------------------------------------
@@ -550,9 +576,11 @@ class SocketTransport implements Transport {
       // cadence, counted, not logged per poll.
       if (await this.cred.withholdDial()) {
         if (!this.alive(run)) break
+        const marked = this.cred.refusedMark()
+        if (marked === null) continue // retired since the check
         this.stats.dialsWithheld++
         this.notify()
-        if ((await this.dialWaitFor(this.max, true)) === 'stopped') break
+        if ((await this.dialWaitFor(this.max, true, marked)) === 'stopped') break
         continue
       }
       // The proactive refresh (CANT-124), bounded by CANT-127. Held: a no-op.
@@ -592,25 +620,32 @@ class SocketTransport implements Transport {
         opened: end.opened,
         backoff_ms: Math.round(wait),
       })
-      const r = await this.dialWaitFor(wait, atMax)
+      const r = await this.dialWaitFor(wait, atMax, end.opened ? null : this.presented)
       if (r === 'stopped') break
       if (r === 'retryNow') {
         backoff = this.min
         this.attempt = 0
       } else if (!stable) {
-        // An early dial takes the pending dial's place and advances the ramp
+        // An early dial, a changed pair's included, takes the pending dial's place and advances the ramp
         // as any failed dial does: it never resets it.
         backoff = advance(backoff, this.max)
       }
     }
   }
 
-  /** Waits for the next dial: the backoff, a wake signal's early dial, or
-   *  `retryNow()`. */
-  private dialWaitFor(ms: number, atMax: boolean): Promise<DialWaitResult> {
+  /** Waits for the next dial: the backoff, a wake signal's early dial,
+   *  `retryNow()`, or a changed pair. */
+  private dialWaitFor(ms: number, atMax: boolean, waiting: string | null): Promise<DialWaitResult> {
+    // Already over on entry: the pair rotated while the dial was in flight.
+    if (this.waitEnds(waiting)) {
+      this.stats.dialsOnPairChange++
+      this.notify()
+      return Promise.resolve('pairChanged')
+    }
     return new Promise((resolve) => {
       const w = {
         atMax,
+        waiting,
         resolve: (r: DialWaitResult) => {
           if (this.dialWait !== w) return
           this.dialWait = null
@@ -629,6 +664,7 @@ class SocketTransport implements Transport {
 
   /** One socket, from dial to close (Go's `session`). */
   private dial(run: number): Promise<DialEnd> {
+    this.presented = null
     return new Promise((resolve) => {
       const failed = (why: string | null) => {
         this.connecting = false
@@ -650,6 +686,7 @@ class SocketTransport implements Transport {
 
   private openSocket(cred: Credential, resolve: (e: DialEnd) => void, failed: (why: string) => void): void {
     this.selfUserId = cred.userId
+    this.presented = cred.accessToken
     let ws: WebSocketLike
     try {
       ws = new this.WS(this.wsUrl, [SUBPROTOCOL_V1, TOKEN_SUBPROTOCOL_PREFIX + cred.accessToken])

@@ -56,9 +56,14 @@ test('TestAStaleSyncIsRecoveredInOneRoundTrip · a Catenary 401 on /sync: one re
   await flush()
   const syncs = r.net.on('/sync')
   assert.equal(r.net.count('/refresh'), 1)
-  assert.equal(syncs.length, 2, 'the refused page and its one retry')
+  // The third page is the second dial's own: the upgrade with the refused token
+  // fails after the rotation, so that dial is not waited for (CANT-368 ruling 2).
+  assert.equal(r.net.count('/ws'), 2)
+  assert.equal(t.status().stats.dialsOnPairChange, 1)
+  assert.equal(syncs.length, 3, 'the refused page, its one retry, and the second dial’s page')
   assert.equal(syncs[0].token, FIRST_ACCESS)
   assert.equal(syncs[1].token, padToken('access-1'))
+  assert.equal(syncs[2].token, padToken('access-1'))
   assert.ok(t.status().caughtUp)
   t.stop()
 })

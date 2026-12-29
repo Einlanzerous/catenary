@@ -38,6 +38,10 @@ export interface CatchUpHost {
   tokenRefused(): boolean
   /** CANT-129's hold predicate: true withholds this `/sync`. */
   withholdSync(): Promise<boolean>
+  /** The token that hold's wait is waiting to get rid of. */
+  refusedMark(): string | null
+  /** CANT-368: whether a wait carrying `waitingToken` is over. */
+  waitEnds(waitingToken: string): boolean
   /** Drains the journal's write queue, then reads the committed cursor and
    *  the epoch (the wipe count) a request is issued in. */
   settled(): Promise<{ cursor: number | null; epoch: number }>
@@ -57,6 +61,9 @@ export class CatchUp {
   private from0 = false
   private inPass = false
   private kick: (() => void) | null = null
+  /** The refused hold's wait, while there is one: what it carries and how to
+   *  end it. No other sleep of this loop carries a token. */
+  private refusedWait: { token: string; end(): void } | null = null
 
   constructor(private readonly host: CatchUpHost) {}
 
@@ -84,6 +91,12 @@ export class CatchUp {
     k?.()
   }
 
+  /** The held access token changed. */
+  pairChanged(): void {
+    const w = this.refusedWait
+    if (w && this.host.waitEnds(w.token)) w.end()
+  }
+
   /** The loop, once per `start()`. `alive` goes false for good when that run
    *  stops or turns terminal, and the loop returns at its next check. */
   async run(alive: () => boolean): Promise<void> {
@@ -96,9 +109,11 @@ export class CatchUp {
       }
       // CANT-129: one `/sync` per refresh hold, and this loop owns it.
       if (await h.withholdSync()) {
+        const marked = h.refusedMark()
+        if (marked === null) continue // retired since the check
         h.stats.syncsWithheld++
         h.notify()
-        await this.sleep(h.backoffMaxMs, false, alive)
+        await this.sleep(h.backoffMaxMs, false, alive, marked)
         continue
       }
       try {
@@ -161,7 +176,8 @@ export class CatchUp {
 
   /** Waits `ms`, or — when `onTrigger` — until the next trigger, whichever is
    *  first: a new trigger retries at once. */
-  private sleep(ms: number, onTrigger: boolean, alive: () => boolean): Promise<void> {
+  private sleep(ms: number, onTrigger: boolean, alive: () => boolean, waiting?: string): Promise<void> {
+    if (waiting !== undefined && this.host.waitEnds(waiting)) return Promise.resolve()
     return new Promise((resolve) => {
       let finished = false
       const done = () => {
@@ -169,6 +185,7 @@ export class CatchUp {
         finished = true
         this.host.timers.clearTimeout(handle)
         if (this.kick === onKick) this.kick = null
+        if (this.refusedWait?.end === done) this.refusedWait = null
         resolve()
       }
       // Even a sleep that ignores triggers wakes for a stop.
@@ -181,6 +198,7 @@ export class CatchUp {
       }
       const handle = this.host.timers.setTimeout(done, ms)
       this.kick = onKick
+      if (waiting !== undefined) this.refusedWait = { token: waiting, end: done }
     })
   }
 }
