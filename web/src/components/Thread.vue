@@ -148,6 +148,28 @@ function toBottom() {
   if (el) el.scrollTop = el.scrollHeight
 }
 
+const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= 4
+
+/* ── arriving at a message (CANT-481) ──────────────────────────────────── */
+
+/** Scroll the pending jump's message to the middle of the pane, or to its top
+ *  if it is taller than the pane. A thread that was not already on screen for
+ *  it (search replaces the thread) is placed there with no scrolling, so
+ *  nothing between is ever shown. False when there is no jump to take. */
+function land(behavior: 'instant' | 'smooth'): boolean {
+  const el = scroller.value
+  const row = state.landing ? el?.querySelector<HTMLElement>(`[data-message="${state.landing}"]`) : null
+  if (!el || !row) return false
+  state.landing = null
+  const box = el.getBoundingClientRect()
+  const at = row.getBoundingClientRect()
+  el.scrollTo({ top: el.scrollTop + at.top - box.top - Math.max(0, (box.height - at.height) / 2), behavior })
+  // Said here rather than left to the scroll event: the resize observer can
+  // run first, and would take the pane back to the bottom.
+  if (behavior === 'instant') atBottom = isAtBottom(el)
+  return true
+}
+
 watch(
   () => [state.activeId, activeLog.value, activeTail.value] as const,
   async ([id]) => {
@@ -158,7 +180,7 @@ watch(
     const opened = id !== drawnConversation
     drawnConversation = id
     drawn = new Set(messages.map((m) => m.clientId ?? m.id))
-    // A thread opens at the bottom.
+    // A thread opens at the bottom, unless a jump is what opened it.
     if (opened) {
       // So everything held by then has been passed, wherever a jump goes next.
       reached = activeLog.value.at(-1)?.seq ?? 0
@@ -166,8 +188,11 @@ watch(
     }
     if (!opened && (arrived.length === 0 || !followsArrival(atBottom, arrived, state.me))) return
     atBottom = true
+    // Asked before the wait: a mounting thread has taken the jump by the end of it.
+    const jumping = opened && !!state.landing
     await nextTick()
-    toBottom()
+    if (jumping) land('instant')
+    else toBottom()
   },
   { immediate: true },
 )
@@ -204,7 +229,7 @@ function measureSoon() {
 
 function onScroll() {
   const el = scroller.value
-  if (el && el.clientHeight > 0) atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4
+  if (el && el.clientHeight > 0) atBottom = isAtBottom(el)
   measureSoon()
 }
 
@@ -237,7 +262,7 @@ onMounted(() => {
   window.addEventListener('focus', onFront)
   window.addEventListener('pageshow', onFront)
   window.addEventListener('blur', onBlur)
-  toBottom()
+  if (!land('instant')) toBottom()
   onFront()
 })
 
@@ -253,15 +278,13 @@ onBeforeUnmount(() => {
   setThreadShown(false)
 })
 
-// Arriving from a search hit or a reply stub scrolls the source into view.
+// A jump made while the thread is on screen (a reply stub) scrolls to it.
 watch(
-  () => state.arrivedAt,
+  () => state.landing,
   async (id) => {
     if (!id) return
     await nextTick()
-    scroller.value
-      ?.querySelector(`[data-message="${id}"]`)
-      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    land('smooth')
   },
 )
 </script>
