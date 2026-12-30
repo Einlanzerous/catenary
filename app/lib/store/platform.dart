@@ -28,6 +28,24 @@ import 'voice.dart';
 /// manifest, not by where it is (CANT-421).
 Future<String> supportDirectory() async => (await getApplicationSupportDirectory()).path;
 
+/// The application cache directory, where pictures are kept (CANT-465):
+/// private to the app, left out of Android's backup, and the system's to clear
+/// when it needs the room. Null when the platform will not name one.
+Future<String?> cacheDirectory() async {
+  try {
+    return (await getApplicationCacheDirectory()).path;
+  } on Object {
+    return null;
+  }
+}
+
+/// Flutter's decoded pictures, the live ones too.
+void forgetDecodedPictures() {
+  PaintingBinding.instance.imageCache
+    ..clear()
+    ..clearLiveImages();
+}
+
 /// A `Lifecycle` over the two things a device knows. `visible` and `hidden`
 /// are the app coming to the foreground and leaving it
 /// (`AppLifecycleState`); `online` and `offline` are the network's, and only
@@ -181,6 +199,8 @@ Future<AppStore> deviceStore() async {
       logger: const DebugLogger(),
       onScreen: deviceOnScreen,
       selfReport: selfReportFor(Platform.operatingSystem, await appVersion()),
+      cacheDirectory: await cacheDirectory(),
+      forgetDecoded: forgetDecodedPictures,
     ),
     systemClock,
     wipeJournalFile,

@@ -49,6 +49,8 @@ import 'devices.dart';
 import 'enrollment.dart';
 import 'ensure_self.dart';
 import 'open_conversation.dart';
+import 'picture_cache.dart';
+import 'pictures.dart';
 import 'session.dart';
 import 'start.dart';
 import 'status.dart';
@@ -393,6 +395,8 @@ final class AppStore extends ChangeNotifier {
 
   StartFailure? _startFailure;
 
+  final _pictureRetry = ValueNotifier<int>(0);
+
   /// What tells a push wake the app is open (CANT-412). Taken once a session
   /// runs, and kept across a re-enrollment, until the store is disposed.
   ForegroundHold? _foreground;
@@ -490,6 +494,33 @@ final class AppStore extends ChangeNotifier {
     return session == null ? null : AccountDevices(session.devices, session.credential.deviceId);
   }
 
+  /// The picture at [servedUrl], a wire `url` or `image_url` as it arrived,
+  /// from the cache or fetched with this device's credential (CANT-465).
+  /// [onProgress] hears a download's bytes; a cached picture has none. Never
+  /// throws, and is [PictureNotLoaded] without a session.
+  Future<PictureLoad> loadPicture(String servedUrl, {bool thumb = false, PictureProgress? onProgress}) async =>
+      await _session?.pictures.load(servedUrl, thumb: thumb, onProgress: onProgress) ?? const PictureNotLoaded();
+
+  /// What [loadPicture] returned would not decode: it is dropped and not
+  /// fetched again.
+  Future<void> forgetPicture(String servedUrl, {bool thumb = false}) async => _session?.pictures.forget(servedUrl, thumb: thumb);
+
+  /// Changes when a picture that was not loaded is worth asking for again:
+  /// connectivity returned, a conversation was reopened, or the access token a
+  /// picture was refused with has been replaced. A widget showing a blurhash
+  /// calls [loadPicture] again then, and at no other time on its own.
+  Listenable get pictureRetry => _pictureRetry;
+
+  /// Which session's pictures these are, for an image cache's key: it changes
+  /// with every session, so nothing decoded under one is found under another.
+  Object? get pictureScope => _session?.pictures;
+
+  void _askPicturesAgain() {
+    if (_disposed) return;
+    _session?.pictures.retryFailed();
+    _pictureRetry.value++;
+  }
+
   /// Reads the address and the credential and, with both, starts a session and
   /// projects it. Completes true when one is running and false otherwise:
   /// when this device is not enrolled, in which case nothing was constructed,
@@ -582,6 +613,8 @@ final class AppStore extends ChangeNotifier {
         }
       }),
       transport.subscribe((s) {
+        // A refresh changes the status, whoever asked for it.
+        if (session.pictures.pairMoved()) _pictureRetry.value++;
         ensure.observe(ready: s.ready, caughtUp: s.caughtUp);
         final self = report;
         if (self != null && s.ready) {
@@ -601,6 +634,7 @@ final class AppStore extends ChangeNotifier {
         if (e == LifecycleEvent.visible) unawaited(session.outbox.refresh());
         if (e != LifecycleEvent.online && e != LifecycleEvent.offline) return;
         _online = e == LifecycleEvent.online;
+        if (_online!) _askPicturesAgain();
         _showStatus();
       }),
     ];
@@ -619,7 +653,10 @@ final class AppStore extends ChangeNotifier {
   }
 
   /// A thread was opened: a new visit, unless it is the one already open.
-  Future<void> openThread(String conversationId) async => _reads?.open(conversationId);
+  Future<void> openThread(String conversationId) async {
+    _askPicturesAgain();
+    _reads?.open(conversationId);
+  }
 
   /// Back to the list. Covering the thread is not this ([setThreadShown]).
   Future<void> leaveThread() async => _reads?.leave();
@@ -1000,6 +1037,11 @@ final class AppStore extends ChangeNotifier {
       session.end();
       _session = null;
       _empty();
+      // A re-enrollment erases the pictures, the same account's included
+      // (CANT-465). A directory that will not go is emptied, or left unused,
+      // when the next session opens it for the new device.
+      final cacheDirectory = _seams.cacheDirectory;
+      if (cacheDirectory != null) PictureCache.eraseAt(picturesDirectory(cacheDirectory));
       try {
         await _wipe(_seams.directory);
       } on Object catch (e) {
@@ -1103,6 +1145,7 @@ final class AppStore extends ChangeNotifier {
     _detach();
     _session?.end();
     _session = null;
+    _pictureRetry.dispose();
     super.dispose();
   }
 }

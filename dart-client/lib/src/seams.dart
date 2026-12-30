@@ -105,6 +105,44 @@ final class UploadExchange {
 /// Fails when no response arrived at all.
 typedef UploadFetch = Future<HttpAnswer> Function(UploadExchange request);
 
+/// The binary GET (CANT-465): a picture's bytes do not go through a `String`,
+/// so media has its own seam too. [abort] completes when the caller has given
+/// up. An implementation FOLLOWS NO REDIRECT: [headers] carry the access token,
+/// and it goes to [url]'s origin and nowhere else.
+final class MediaExchange {
+  const MediaExchange({required this.url, required this.headers, required this.abort, required this.maxBytes, this.onProgress});
+
+  /// Carries the URL's signature, so it is never logged.
+  final Uri url;
+  final Map<String, String> headers;
+  final Future<void> abort;
+
+  /// A `200` body longer than this is abandoned: [MediaTooLarge].
+  final int maxBytes;
+
+  /// Bytes of a `200` body so far, and the declared length where there is one.
+  final void Function(int received, int? total)? onProgress;
+}
+
+final class MediaAnswer {
+  const MediaAnswer(this.status, this.bytes, [this.headers = const {}]);
+
+  final int status;
+
+  /// The media for a `200`; otherwise the refusal's body, or a part of it.
+  final Uint8List bytes;
+
+  /// Names in lower case.
+  final Map<String, String> headers;
+}
+
+final class MediaTooLarge implements Exception {
+  const MediaTooLarge();
+}
+
+/// Fails when no whole response arrived.
+typedef MediaFetch = Future<MediaAnswer> Function(MediaExchange request);
+
 /// What a device tells the transport about itself. The names are the
 /// reference's, which are a browser's: `visible` and `hidden` are the app
 /// coming to the foreground and leaving it, `online` and `offline` the

@@ -29,6 +29,8 @@ import 'package:catenary_client/catenary_client.dart';
 
 import 'address.dart';
 import 'devices.dart';
+import 'picture_cache.dart';
+import 'pictures.dart';
 
 /// `catenary.db` holds the journal and, in its own table, the credential;
 /// `catenary-outbox.db` is the outbox's alone, beside it and not in it
@@ -51,7 +53,12 @@ final class SessionSeams {
     this.transportFactory = createTransport,
     this.onScreen = _onScreen,
     this.selfReport,
+    this.cacheDirectory,
+    this.mediaFetch,
+    this.forgetDecoded = _forgetNothing,
   });
+
+  static void _forgetNothing() {}
 
   static bool _onScreen() => true;
 
@@ -79,6 +86,17 @@ final class SessionSeams {
   /// What this install reports about itself once a session is up (CANT-398).
   /// Default: nothing is reported.
   final DeviceSelfReport? selfReport;
+
+  /// The app's cache directory, where fetched pictures are kept (CANT-465).
+  /// Null keeps none on disk.
+  final String? cacheDirectory;
+
+  /// Default: `ioMediaFetch`.
+  final MediaFetch? mediaFetch;
+
+  /// Drops the pictures held decoded in memory: Flutter's image cache on a
+  /// device. Called as a session ends.
+  final void Function() forgetDecoded;
 }
 
 /// What [startSession] found.
@@ -110,6 +128,7 @@ final class Session {
     required this.linkPreviews,
     required this.push,
     required this.devices,
+    required this.pictures,
     required this._close,
   });
 
@@ -136,6 +155,10 @@ final class Session {
 
   /// The account's device calls (CANT-397), over the same credential.
   final DevicesApi devices;
+
+  /// Pictures, fetched with the same credential and cached for this
+  /// enrollment alone (CANT-465).
+  final SessionPictures pictures;
   final void Function() _close;
   var _ended = false;
 
@@ -188,6 +211,7 @@ Future<SessionStart> startSession(SessionSeams seams, {Session? replacing, void 
   final TransportOutbox adapter;
   final Outbox outbox;
   final SqliteJournal journal;
+  final SessionPictures pictures;
   try {
     final locks = SqliteLocks(dir);
     cleanup.add(locks.close);
@@ -201,6 +225,12 @@ Future<SessionStart> startSession(SessionSeams seams, {Session? replacing, void 
     // the process died. One that cannot be written throws, and nothing below
     // is constructed.
     await journal.claim(held.userId);
+    // The pictures are claimed the same way, by the enrollment (CANT-465): the
+    // account AND the device, which a re-enrollment changes.
+    final cacheDirectory = seams.cacheDirectory;
+    final cache = cacheDirectory == null
+        ? null
+        : PictureCache.open(picturesDirectory(cacheDirectory), owner: '${held.userId} ${held.deviceId}');
     final outboxStore = SqliteOutboxStore.open('$dir/$outboxFileName');
     cleanup.add(outboxStore.close);
     refreshing = RefreshingCredential(
@@ -210,6 +240,11 @@ Future<SessionStart> startSession(SessionSeams seams, {Session? replacing, void 
       logger: logger,
       fetch: seams.fetch,
     );
+    pictures = SessionPictures(MediaFetcher(baseUrl: address, credential: refreshing, fetch: seams.mediaFetch), cache);
+    cleanup.add(() {
+      pictures.close();
+      seams.forgetDecoded();
+    });
     transport = seams.transportFactory(TransportConfig(
       baseUrl: address,
       credential: refreshing,
@@ -252,7 +287,10 @@ Future<SessionStart> startSession(SessionSeams seams, {Session? replacing, void 
     linkPreviews: LinkPreviewApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
     push: PushApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
     devices: DevicesApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
+    pictures: pictures,
     close: () {
+      // First, so a download that lands during the teardown keeps nothing.
+      pictures.close();
       transport.stop();
       outbox.close();
       closeAll();
