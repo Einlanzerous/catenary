@@ -36,6 +36,7 @@ import 'widgets/connection_banner.dart';
 import 'widgets/glyph.dart';
 import 'widgets/held_chip.dart';
 import 'widgets/link_card.dart';
+import 'widgets/photo.dart';
 import 'widgets/pulse.dart';
 import 'widgets/status_mark.dart';
 import 'widgets/typing_row.dart';
@@ -1575,85 +1576,4 @@ class _VoiceNoteBlockState extends State<VoiceNoteBlock> {
         ],
       );
   }
-}
-
-/// An image, edge to edge within the 16px padding, capped at 320 tall (M10) —
-/// a portrait photo should not eat a whole screen of scroll. Until its bytes
-/// are loaded this is its placeholder, at the photo's own aspect ratio so
-/// nothing moves when they arrive, over the filename and pixel size.
-class ImageBlock extends StatelessWidget {
-  const ImageBlock({super.key, required this.image});
-
-  final ImageAttachment image;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CatenaryTokens.of(context);
-    final footer = TextStyle(fontFamily: fontMono, fontSize: 9, height: 12 / 9, color: t.textMeta);
-    return Container(
-      decoration: BoxDecoration(
-        color: t.surfaceLift,
-        border: Border.all(color: t.lineEdge),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 320),
-            child: AspectRatio(
-              aspectRatio: image.width / image.height,
-              child: ClipRect(
-                child: CustomPaint(
-                  painter: _HatchPainter(t.surfaceRaised, t.surfaceLift),
-                  child: Center(
-                    child: Text(
-                      'PHOTO',
-                      style: TextStyle(fontFamily: fontMono, fontSize: 10, letterSpacing: 1.2, color: t.textPlaceholder),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Container(
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: t.lineInner)),
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(image.filename, style: footer),
-                Text('${image.width}×${image.height}', style: footer.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 8px diagonal bands in two surface tokens: the canvas's placeholder fill.
-class _HatchPainter extends CustomPainter {
-  const _HatchPainter(this.a, this.b);
-
-  final Color a;
-  final Color b;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = b);
-    final band = Paint()
-      ..color = a
-      ..strokeWidth = 8 * 0.7071
-      ..style = PaintingStyle.stroke;
-    const step = 16.0 * 1.4142;
-    for (var x = -size.height; x < size.width + size.height; x += step) {
-      canvas.drawLine(Offset(x, size.height), Offset(x + size.height, 0), band);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_HatchPainter old) => old.a != a || old.b != b;
 }

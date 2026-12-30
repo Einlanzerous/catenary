@@ -190,7 +190,9 @@ ThreadMessage journalMessage(wire.Message m, {required String me, required Map<S
             eta: voice.transcript.state == wire.TranscriptState.pending ? _eta(voice.transcript.etaSec) : null,
             status: transcriptStatus(voice.transcript.state),
           ),
-    image: image == null ? null : ImageAttachment(filename: image.filename, width: image.width, height: image.height),
+    image: image == null
+        ? null
+        : ImageAttachment(filename: image.filename, width: image.width, height: image.height, url: image.url, placeholder: image.placeholder, bytes: image.bytes),
     link: link == null ? null : linkPreviewView(link),
     status: deliveryStatus(m.state),
     readBy: m.readBy,

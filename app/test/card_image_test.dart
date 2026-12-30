@@ -17,6 +17,7 @@ import 'package:catenary/store/picture_source.dart';
 import 'package:catenary/theme.dart';
 import 'package:catenary/widgets/blurhash.dart';
 import 'package:catenary/widgets/link_card.dart';
+import 'package:catenary/widgets/photo.dart';
 import 'package:catenary/widgets/picture.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -141,7 +142,7 @@ void main() {
     expect(picture, findsNothing);
   });
 
-  testWidgets('in the app, a thread\'s card fetches its image with this device\'s credential', (tester) async {
+  testWidgets('in the app, a thread\'s card and photo are fetched with this device\'s credential', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -185,6 +186,7 @@ void main() {
               state: wire.DeliveryState.sent,
               text: 'https://a.example/x',
               attachments: const [
+                wire.ImageAttachment(url: '/media/photo?kid=1&sig=s', filename: 'IMG_4471.JPG', width: 120, height: 80, bytes: 5000, placeholder: fixtureHashCool),
                 wire.LinkAttachment(url: 'https://a.example/x', title: 'A page', imageUrl: url, imageWidth: 120, imageHeight: 80, imagePlaceholder: fixtureHashCool),
               ],
             ),
@@ -204,9 +206,11 @@ void main() {
     await tester.pumpWidget(CatenaryApp(initialMode: ThemeMode.dark, store: store));
     await tester.pump();
     await decoded(tester);
-    expect(requests.map((x) => '${x.url}'), ['https://chat.example.com/device-media/og?kid=1&sig=s']);
-    expect(requests.single.headers['Authorization'], 'Bearer ${credential().accessToken}');
+    expect(requests.map((x) => '${x.url}'), unorderedEquals(['https://chat.example.com/device-media/og?kid=1&sig=s', 'https://chat.example.com/device-media/photo?kid=1&sig=s']));
+    expect(requests.map((x) => x.headers['Authorization']).toSet(), {'Bearer ${credential().accessToken}'});
     expect(picture, findsOneWidget);
+    expect(find.descendant(of: find.descendant(of: find.byType(ImageBlock), matching: find.byType(Image)), matching: find.byType(RawImage)), findsOneWidget);
+    expect(find.text('120×80 · 0.0 MB'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() async => store.dispose());

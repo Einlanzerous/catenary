@@ -62,11 +62,19 @@ class VoiceNote {
 
 @immutable
 class ImageAttachment {
-  const ImageAttachment({required this.filename, required this.width, required this.height});
+  const ImageAttachment({required this.filename, required this.width, required this.height, this.url, this.placeholder, this.bytes});
 
   final String filename;
   final int width;
   final int height;
+
+  /// The wire's `url`, `/media/...`, which the store fetches (CANT-467). Null
+  /// only in the fixtures, which have no picture to name.
+  final String? url;
+
+  /// The blurhash. Null when the server sent none.
+  final String? placeholder;
+  final int? bytes;
 }
 
 /// A link preview card as a message carries it: a snapshot of what the
