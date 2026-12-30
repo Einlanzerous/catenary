@@ -173,7 +173,13 @@ class _Shell extends StatefulWidget {
 class _ShellState extends State<_Shell> with WidgetsBindingObserver {
   late DateTime _now = widget.clock();
   late final List<ConversationView> _fixtures = fixtureConversations(_now);
+  /// The conversation last opened: its row carries the accent bar, on screen
+  /// or left.
   String? _openId;
+
+  /// Whether that conversation's thread route is still up. Once it is not, the
+  /// row counts its unread like any other.
+  var _threadUp = false;
 
   /// Which open this is, so that a route popped to make way for another does
   /// not record "none open" over the new one.
@@ -323,6 +329,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
       connection: store.connection,
       myInitials: store.myInitials,
       openId: _openId,
+      threadLeft: !_threadUp,
       onRetry: _onRetry,
       onReenroll: _onReenroll,
       onOpen: (c) => _openThread(store, c),
@@ -362,7 +369,10 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
       _leaveOwed = false;
       store.leaveThread();
     }
-    setState(() => _openId = c.id);
+    setState(() {
+      _openId = c.id;
+      _threadUp = true;
+    });
     final open = ++_opens;
     store.rememberOpen(c.id);
     store.openThread(c.id);
@@ -371,7 +381,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
     Navigator.of(context).push(route).then((_) {
       if (open != _opens || !mounted) return;
       _leaveOwed = true;
-      setState(() => _openId = null);
+      setState(() => _threadUp = false);
       store.setThreadShown(false);
       store.rememberOpen(null);
     });
@@ -453,9 +463,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
         setState(() => _openId = c.id);
         Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => ThreadScreen(conversation: c, connection: const ConnectionView.live()),
-        )).then((_) {
-          if (mounted) setState(() => _openId = null);
-        });
+        ));
       },
       onYou: _openSpecimens,
     );

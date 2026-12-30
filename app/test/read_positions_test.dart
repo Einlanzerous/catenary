@@ -7,6 +7,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:catenary/main.dart';
+import 'package:catenary/rail.dart';
+import 'package:catenary/tokens.dart';
 import 'package:catenary/store/address.dart';
 import 'package:catenary/store/app_store.dart';
 import 'package:catenary/store/session.dart';
@@ -264,15 +266,27 @@ void main() {
     await end(tester);
   });
 
-  testWidgets('after Back, a new message gives the conversation just open a badge', (tester) async {
+  /// The accent bar: the 3px strip at the row's leading edge.
+  Finder bar(WidgetTester tester) {
+    final accent = CatenaryTokens.of(tester.element(find.byType(RailScreen))).accentWire;
+    return find.descendant(
+      of: find.byKey(const ValueKey('rail-$room')),
+      matching: find.byWidgetPredicate((w) => w is Container && w.color == accent && w.constraints?.maxWidth == 3),
+    );
+  }
+
+  testWidgets('after Back, the row just left keeps the bar, badges what arrives and reads nothing', (tester) async {
     await boot(tester);
     await openRoom(tester);
     await dwell(tester);
     await back(tester);
+    expect(bar(tester), findsOneWidget);
+    expect(find.byKey(const ValueKey('rail-unread')), findsNothing);
     expect(store.conversation(room)!.rule, isNull, reason: 'Back ended the visit');
     transport.arrive([message(4)]);
     await tester.pump();
     expect(badge('1'), findsOneWidget);
+    expect(bar(tester), findsOneWidget);
     await dwell(tester);
     expect(sent(), [3], reason: 'nothing is read from the list');
     await end(tester);
