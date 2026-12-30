@@ -61,7 +61,7 @@ The thread header never reads `E2E`, and its last word is derived from the origi
 
 The wire schema follows the same rule from the other direction: `sending`, `queued` and `failed` are **not expressible on the wire**, because they describe a message's relationship to its own outbox and the server has no opinion on them. That is also why the two client tickets that own them have no oracle.
 
-Derive rather than store wherever the two could disagree. There is no stored unread count — the badge and the "N NEW" rule both come from `first_unread_seq`, so they cannot drift apart, and neither counts your own messages, because you cannot have an unread message you sent. Transcript word counts are derived from the text on screen, so "EXPAND · 96 W" cannot lie. Waveform peaks are the inverse case, and stored deliberately: they are computed **server-side**, because the seeded generator overflows 2^53 and produces different bars in JavaScript than in Dart.
+Derive rather than store wherever the two could disagree. There is no stored unread count — the badge and the "N NEW" rule both start from one derivation over `first_unread_seq` and the messages held, and the rule is then held for the visit; neither counts your own messages, because you cannot have an unread message you sent. Transcript word counts are derived from the text on screen, so "EXPAND · 96 W" cannot lie. Waveform peaks are the inverse case, and stored deliberately: they are computed **server-side**, because the seeded generator overflows 2^53 and produces different bars in JavaScript than in Dart.
 
 ### 4 · Transcription is a client of the estate ASR service. It is never a second queue.
 
