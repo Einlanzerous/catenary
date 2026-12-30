@@ -152,9 +152,13 @@ String _asTimestamp(Object? v, String p) {
   return x;
 }
 
-/// A credential, in the one encoding this service uses for all four of them —
-/// enrollment, refresh, access and bot. 32 bytes from a CSPRNG, rendered base64url
-/// WITHOUT padding, which is exactly 43 characters.
+/// A credential, always exactly 43 characters of the unpadded base64url alphabet.
+/// Refresh, access and bot tokens are 32 bytes from a CSPRNG rendered base64url WITHOUT
+/// padding. An enrollment token, the one a person may have to type, is drawn uniformly
+/// from a CSPRNG over the 56 characters left when `O`, `o`, `0`, `I`, `l`, `1`, `-` and
+/// `_` are taken out (about 250 bits, CANT-448). A client MUST NOT rely on that
+/// narrower set: tokens issued earlier use the whole alphabet, and the pattern is the
+/// contract.
 ///
 /// THE ENCODING IS NORMATIVE, AND THE REASON IS THE TRANSPORT. CANT-28 ruling 1 puts
 /// the access token on `Sec-WebSocket-Protocol`, because that is the only request
@@ -167,9 +171,10 @@ String _asTimestamp(Object? v, String p) {
 /// output adds `=`; base64url's `-` and `_` sidestep the question, so a single encoding
 /// serves every shape and the socket needs no second form of the same secret.
 ///
-/// ONE LENGTH FOR ALL FOUR. A shape-specific length would leak which kind of credential
-/// a string is to anyone who saw one, and it would give the enrollment token — the only
-/// one a person ever handles — its own quiet pressure to be shortened.
+/// ONE LENGTH AND ONE PATTERN FOR ALL FOUR. A shape-specific length would say which
+/// kind of credential a string is to anyone who saw one. The enrollment token's
+/// narrower alphabet makes its kind very likely to be guessed from the string; that is
+/// accepted, so that a person can read it.
 ///
 /// Enforced rather than advisory, for the same reason `Uuid`'s pattern is: a client
 /// that padded or truncated a token is refused here, in every generated decoder, rather

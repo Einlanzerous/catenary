@@ -1,4 +1,4 @@
-# CANT-28 — the token model: four credential shapes, one seam, one encoding
+# CANT-28 — the token model: four credential shapes, one seam, one token pattern
 
 > **The Switchyard plan is the decision of record.** It is versioned, its criteria carry verdicts and its rulings carry picks, and it gates the ticket: **Switchyard `CANT-28`, plan rev 3, approved** (Switchyard is estate-internal, so there is no link that resolves from a clone of this public repository). This file is a derived stub. It carries **outcomes and no reasoning**, because reasoning is what drifts — two documents making the same argument is the CHRN-79 shape, and the second copy is the one that goes stale.
 
@@ -31,15 +31,15 @@ A bot has no device. `access_tokens` CHECKs `(device_id IS NULL) = (expires_at I
 
 A **bot token grants append-as-self only**: no edit, no delete, including of its own messages. That is what keeps CANT-73 off the Mode C list.
 
-## One encoding, for all four
+## One pattern, for all four
 
-**32 bytes from `crypto/rand`, rendered base64url without padding.** 43 characters. One helper, `store.MintToken`, and one format in every log, config file and Signet entry.
+**43 characters of unpadded base64url's alphabet.** Refresh, access and bot tokens are 32 bytes from `crypto/rand` rendered in it (`store.MintToken`). Enrollment tokens are 43 characters drawn uniformly from it without `O o 0 I l 1 - _`, about 250 bits, so that a person can type one (`store.MintEnrollmentToken`, `CANT-448`). Tokens issued before that use the whole alphabet and still redeem.
 
 `Sec-WebSocket-Protocol` carries RFC 6455 subprotocol names, each an RFC 7230 `token`. **`/` and `=` are not legal in one; `+` is** — so the rule is the base64url alphabet rather than a blocklist of base64's specials, which would be both wrong about `+` and silently permissive on a token containing only it. The wire schema's `Token` pattern is that alphabet, so all three generated decoders enforce it and neither client can get it wrong quietly.
 
 **Two values offered, one echoed.** The client offers `catenary.v1` and `catenary.token.<token>`; the server verifies the second and echoes back **only** `catenary.v1`. Echoing the credential would put it in a `Sec-WebSocket-Protocol` response header on the 101, which is a header proxies log — reinstating the objection that ruled out a query-string token. CANT-22 implements this and both clients are measured against it.
 
-**Every token is stored as a SHA-256 hash and never in the clear.** Not a password KDF: there is no dictionary over 32 random bytes, and ruling 0 makes verification an indexed point-read that a per-row salt would forbid. The entropy is the defence; the hash is so a database copy is not a key ring.
+**Every token is stored as a SHA-256 hash and never in the clear.** Not a password KDF: there is no dictionary over 249 bits or more from a CSPRNG, and ruling 0 makes verification an indexed point-read that a per-row salt would forbid. The entropy is the defence; the hash is so a database copy is not a key ring.
 
 ## One seam
 

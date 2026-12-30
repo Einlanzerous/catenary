@@ -246,7 +246,7 @@ components:
     Token:
       type: "string"
       pattern: "^[A-Za-z0-9_-]{43}$"
-      description: "A credential in this service's one encoding: 32 bytes from a CSPRNG, base64url without padding, exactly 43 characters."
+      description: "A credential: exactly 43 characters of the base64url alphabet. The one this surface returns is an enrollment token, drawn from a CSPRNG over that alphabet without `O o 0 I l 1 - _` (CANT-448)."
 
     EnsureRequest:
       type: "object"
