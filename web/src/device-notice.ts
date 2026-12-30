@@ -6,8 +6,9 @@
  *
  * A device stays in the notice until it is dismissed or the devices view is
  * opened (canvas note 47), across reloads. The first run has nothing to compare
- * with, so it records what it finds and says nothing. So does a browser that
- * will not keep `localStorage`, every time.
+ * with, so it records what it finds and says nothing. A browser that will not
+ * keep `localStorage` never shows a notice: the check rejects each time, and
+ * `main.ts` logs it.
  */
 
 import { reactive } from 'vue'
