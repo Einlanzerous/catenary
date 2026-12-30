@@ -337,12 +337,12 @@ class RailMark {
 
 /// The trailing marker: the unread count, else MUTED, else your own last
 /// message's delivery state. [open] is whether this conversation is the one
-/// last opened.
-RailMark railMark(ConversationView c, {bool open = false}) {
-  // The open row carries no marker at all, as the canvas draws it: its accent
-  // bar already says where you are.
-  if (open) return const RailMark(RailMarkKind.none);
+/// last opened, and [threadLeft] whether its thread is off the screen again.
+RailMark railMark(ConversationView c, {bool open = false, bool threadLeft = false}) {
   final unread = c.newCount;
+  // The open row carries no marker, as the canvas draws it: its accent bar
+  // already says where you are. Left behind, it still counts what is unread.
+  if (open && !(threadLeft && unread > 0)) return const RailMark(RailMarkKind.none);
   if (unread > 0) return RailMark(RailMarkKind.count, count: unread);
   if (c.muted) return const RailMark(RailMarkKind.muted);
   final m = c.last;

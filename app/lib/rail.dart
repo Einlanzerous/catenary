@@ -34,6 +34,7 @@ class RailScreen extends StatelessWidget {
     required this.connection,
     required this.myInitials,
     this.openId,
+    this.threadLeft = false,
     this.onOpen,
     this.onRetry,
     this.onReenroll,
@@ -49,6 +50,10 @@ class RailScreen extends StatelessWidget {
 
   /// The conversation last opened, which carries the accent bar.
   final String? openId;
+
+  /// The open conversation's thread is no longer on screen, so its row shows
+  /// its unread count. It keeps the bar either way.
+  final bool threadLeft;
   final ValueChanged<ConversationView>? onOpen;
 
   /// The banner's two actions, passed through to it.
@@ -134,6 +139,7 @@ class RailScreen extends StatelessWidget {
         conversation: c,
         now: now,
         open: c.id == openId,
+        threadLeft: threadLeft,
         onTap: onOpen == null ? null : () => onOpen!(c),
       );
 }
@@ -171,11 +177,12 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class ConversationRow extends StatelessWidget {
-  const ConversationRow({super.key, required this.conversation, required this.now, this.open = false, this.onTap});
+  const ConversationRow({super.key, required this.conversation, required this.now, this.open = false, this.threadLeft = false, this.onTap});
 
   final ConversationView conversation;
   final DateTime now;
   final bool open;
+  final bool threadLeft;
   final VoidCallback? onTap;
 
   @override
@@ -183,7 +190,7 @@ class ConversationRow extends StatelessWidget {
     final t = CatenaryTokens.of(context);
     final c = conversation;
     final last = c.last;
-    final mark = railMark(c, open: open);
+    final mark = railMark(c, open: open, threadLeft: threadLeft);
     final unread = mark.kind == RailMarkKind.count;
     final quiet = isQuiet(c, now, open: open);
     return GestureDetector(
