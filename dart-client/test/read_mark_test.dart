@@ -1,8 +1,9 @@
 /// The read-mark rule on the Dart client (CANT-455). The first group is the
 /// shared table, schema/vectors/read-mark.json (CANT-452), read by the web test
-/// as well: every case is run, and nothing here defines one. It drives a
-/// scripted transport over the real journal rules. The second group holds the
-/// same rule over the real transport, where the table's "ask", "completes" and
+/// as well: every case is run, and nothing there is redefined here. It drives a
+/// scripted transport over the real journal rules. The second group is rule 7
+/// where no row of the table reaches yet, in the table's own step form, and the
+/// third holds the rule over the real transport, where the table's "ask", "completes" and
 /// "refused" have to mean what that transport does.
 library;
 
@@ -252,6 +253,58 @@ void main() {
     for (final c in table) {
       test(c['name'], () => run(c));
     }
+  });
+
+  group('one completed catch-up sends a mark once', () {
+    Map<String, Object?> advancedByAPage({required bool sessionLost}) => {
+          'given': {
+            'ready': true,
+            'first_unread_seq': 8,
+            'head_seq': 10,
+            'messages': [
+              {'seq': 8, 'by': 'ann'},
+              {'seq': 10, 'by': 'ann'},
+            ],
+          },
+          'steps': [
+            {'at': 0, 'open': true},
+            {'at': 100, 'caught_up': true},
+            {'at': 100, 'visible': [10]},
+            {
+              'at': 1100,
+              'expect': {
+                'badge': 1,
+                'rule': {'before': 8, 'count': 2},
+                'sent': [8],
+              },
+            },
+            {'at': 4000, 'catching_up': true},
+            {
+              'at': 4000,
+              'page': {
+                'first_unread_seq': 8,
+                'head_seq': 10,
+                'messages': [
+                  {'seq': 9, 'by': 'ann'},
+                ],
+              },
+            },
+            if (sessionLost) {'at': 4100, 'ready': false},
+            if (sessionLost) {'at': 4200, 'ready': true},
+            {'at': 4300, 'caught_up': true},
+            {
+              'at': 10000,
+              'expect': {
+                'badge': 0,
+                'rule': {'before': 8, 'count': sessionLost ? 3 : 2},
+                'sent': [8, 10, if (sessionLost) 10],
+              },
+            },
+          ],
+        };
+
+    test('one a page of it advanced, already sent, is not sent again', () => run(advancedByAPage(sessionLost: false)));
+    test('unless the session it went on was lost', () => run(advancedByAPage(sessionLost: true)));
   });
 
   group('over the real transport', () {

@@ -28,6 +28,9 @@ final class _Mark {
   int? reached;
   int? sentAt;
   Object? pending;
+
+  /// The value a `read` has already carried during the catch-up now in flight.
+  int? sentInCatchUp;
 }
 
 /// From `open` until `leave`.
@@ -221,6 +224,7 @@ final class ReadMarks {
       _timers.clearTimeout(m.pending);
       m
         ..pending = null
+        ..sentInCatchUp = null
         ..reached = null;
     }
     final v = _visit;
@@ -292,6 +296,12 @@ final class ReadMarks {
     if (_asking) return;
     final session = s.ready ? s.sessionId : null;
     final readied = session != null && session != _session;
+    if (session != _session) {
+      // What went on a socket since gone may never have arrived.
+      for (final m in _marks.values) {
+        m.sentInCatchUp = null;
+      }
+    }
     _session = session;
     final completed = s.caughtUp && !_caughtUp;
     _caughtUp = s.caughtUp;
@@ -326,8 +336,11 @@ final class ReadMarks {
       _takeMark();
       v.settled = true;
     }
-    for (final id in _marks.keys.toList()) {
-      _request(id);
+    // ONE COMPLETED CATCH-UP SENDS A MARK ONCE (rule 7): not again where a
+    // page of it advanced the mark in a settled visit, which sent it at once.
+    for (final MapEntry(key: id, value: m) in _marks.entries.toList()) {
+      if (m.sentInCatchUp != m.reached) _request(id);
+      m.sentInCatchUp = null;
     }
   }
 
@@ -441,7 +454,9 @@ final class ReadMarks {
     if (m == null || record == null || reached == null) return;
     final first = firstUnread(record, _held[id] ?? const {}, _me);
     if (first == null || first > reached) return;
-    m.sentAt = _now();
+    m
+      ..sentAt = _now()
+      ..sentInCatchUp = _caughtUp ? null : reached;
     _t.read(ClientRead(conversationId: id, upToSeq: reached));
     _log.info('read sent', {'conversation_id': id, 'up_to_seq': reached});
   }
