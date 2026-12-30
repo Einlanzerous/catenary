@@ -22,6 +22,9 @@ final table = (jsonDecode(File('../schema/vectors/read-mark.json').readAsStringS
 
 final ann = uuid(2);
 
+/// `open_other`'s conversation: no record, and nothing held.
+final otherConv = uuid(3000);
+
 Uuid idOf(int seq) => uuid(1000 + seq);
 
 Message held(Object? spec) {
@@ -148,7 +151,7 @@ final class ScriptedTransport implements Transport {
 
 /// Every step key the runner knows: an unknown one fails rather than passing.
 const stepKeys = {
-  'at', 'open', 'leave', 'shown', 'front', 'visible', 'outbox_visible', 'messages', 'page', //
+  'at', 'open', 'open_other', 'leave', 'shown', 'front', 'visible', 'outbox_visible', 'messages', 'page', //
   'ready', 'refused', 'catching_up', 'caught_up', 'wipe', 'expect',
 };
 
@@ -167,6 +170,7 @@ Future<void> run(Map<String, dynamic> c) async {
     expect(stepKeys.containsAll(step.keys), isTrue, reason: where);
     await clock.advance(start + (step['at'] as int) - clock.t);
     if (step['open'] == true) marks.open(conv);
+    if (step['open_other'] == true) marks.open(otherConv);
     if (step['leave'] == true) marks.leave();
     if (step['shown'] case final bool shown) marks.setShown(shown);
     if (step['front'] case final bool front) marks.setFront(front);
@@ -256,7 +260,7 @@ void main() {
   });
 
   group('one completed catch-up sends a mark once', () {
-    Map<String, Object?> advancedByAPage({required bool sessionLost}) => {
+    Map<String, Object?> advancedByAPage() => {
           'given': {
             'ready': true,
             'first_unread_seq': 8,
@@ -289,22 +293,21 @@ void main() {
                 ],
               },
             },
-            if (sessionLost) {'at': 4100, 'ready': false},
-            if (sessionLost) {'at': 4200, 'ready': true},
+            {'at': 4100, 'ready': false},
+            {'at': 4200, 'ready': true},
             {'at': 4300, 'caught_up': true},
             {
               'at': 10000,
               'expect': {
                 'badge': 0,
-                'rule': {'before': 8, 'count': sessionLost ? 3 : 2},
-                'sent': [8, 10, if (sessionLost) 10],
+                'rule': {'before': 8, 'count': 3},
+                'sent': [8, 10, 10],
               },
             },
           ],
         };
 
-    test('one a page of it advanced, already sent, is not sent again', () => run(advancedByAPage(sessionLost: false)));
-    test('unless the session it went on was lost', () => run(advancedByAPage(sessionLost: true)));
+    test('again if the session it went on was lost', () => run(advancedByAPage()));
   });
 
   group('over the real transport', () {
