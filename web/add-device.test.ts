@@ -10,7 +10,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from '@vue/server-renderer'
-import { accountState, configureAccount, loadDevices, login, mintDeviceToken, type MintAnswer } from '@/account'
+import { accountState, configureAccount, loadDevices, login, mintDeviceToken, readDevices, type MintAnswer } from '@/account'
 import { countdown, createAddDevice, type AddDeviceFlow } from '@/add-device'
 import { acknowledgeDevices, checkForNewDevices, clearDeviceNotice, createReadyEdge, deviceNotice, noticeText } from '@/device-notice'
 import { addedFromLine, enrollTokenFrom } from '@/devices'
@@ -40,7 +40,7 @@ const row = (n: number, name: string, extra: Partial<Record<string, unknown>> = 
 
 /** A signed-in account over a scripted server. `calls` is `METHOD url`. */
 async function signedIn(opts: { canAdd?: boolean; mint?: () => Response; devices?: unknown[] } = {}) {
-  const s = { calls: [] as string[], bodies: [] as string[], canAdd: opts.canAdd }
+  const s = { calls: [] as string[], bodies: [] as string[], canAdd: opts.canAdd, failIn: 0 }
   const store = new MemoryCredentialStore({
     userId: uuid(1), deviceId: uuid(10), accessToken: 'a', accessExpiresAt: Date.now() + 900_000, refreshToken: 'r',
     refreshExpiresAt: Date.now() + 86_400_000, accessIssuedAt: Date.now(), clockOffsetMs: 0, chain: [], lastSentAt: null,
@@ -51,6 +51,10 @@ async function signedIn(opts: { canAdd?: boolean; mint?: () => Response; devices
     if (init?.body) s.bodies.push(String(init.body))
     if (url.endsWith('/devices/enrollment')) return (opts.mint ?? minted)()
     if (url.endsWith('/devices')) {
+      // The second request from now: the background one.
+      if (s.failIn > 0 && --s.failIn === 0) {
+        return new Response('oops', { status: 503 })
+      }
       return new Response(JSON.stringify({ devices: opts.devices ?? [row(10, 'Work laptop')], ...(s.canAdd === undefined ? {} : { can_add_device: s.canAdd }) }))
     }
     if (url.endsWith('/enroll')) return new Response('{}', { status: 401 })
@@ -139,6 +143,16 @@ test('OFF SWITCH: a 405 or a 404 from a stale tap is not offered, and the list i
     assert.ok(s.calls.slice(reads).includes(`GET ${BASE}/devices`))
     assert.equal(accountState.canAddDevice, false)
   }
+})
+
+test('a background read that fails does not discard the load it overlapped', async () => {
+  const s = await signedIn({ canAdd: true })
+  accountState.devices = []
+  const load = loadDevices()
+  s.failIn = 2
+  await assert.rejects(readDevices())
+  await load
+  assert.equal(accountState.devices.length, 1)
 })
 
 /* ── the mint's answers ────────────────────────────────────────────────── */

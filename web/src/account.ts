@@ -498,10 +498,13 @@ async function fetchDevices(): Promise<DeviceListResponse> {
 }
 
 // Reads are numbered as they start; one that finishes after a later one has
-// started is older than what that one will show, and is dropped.
+// been shown is older than the screen, and is dropped. Judged against what was
+// SHOWN, not what was started: a later read that fails must not discard this one.
 let reads = 0
+let shown = 0
 
-function showDevices(list: DeviceListResponse): void {
+function showDevices(n: number, list: DeviceListResponse): void {
+  shown = n
   accountState.devices = list.devices
   accountState.canAddDevice = list.canAddDevice === true
 }
@@ -514,9 +517,9 @@ export async function loadDevices(): Promise<void> {
   accountState.errorCode = null
   try {
     const list = await fetchDevices()
-    if (n === reads) showDevices(list)
+    if (n > shown) showDevices(n, list)
   } catch (e) {
-    if (n !== reads) return
+    if (n < shown) return
     accountState.error = e instanceof DevicesHttpError ? LOAD_REFUSED_TEXT : LOAD_FAILED_TEXT
     accountState.errorCode = e instanceof DevicesHttpError ? `ACCOUNT · ${e.status}` : null
   } finally {
@@ -530,10 +533,10 @@ export async function loadDevices(): Promise<void> {
 export async function readDevices(): Promise<Device[]> {
   const n = ++reads
   const list = await fetchDevices()
-  if (n === reads && accountState.mode === 'sessions') {
+  if (n > shown && accountState.mode === 'sessions') {
     accountState.error = null
     accountState.errorCode = null
-    showDevices(list)
+    showDevices(n, list)
   }
   return list.devices
 }
@@ -563,6 +566,7 @@ export async function mintDeviceToken(): Promise<MintAnswer> {
   // Switched off since the list was read (405), or a hop with no such path.
   if (res.status === 404 || res.status === 405) {
     accountState.canAddDevice = false
+    shown = reads // a read still in flight from before cannot bring it back
     void loadDevices()
     return { kind: 'not-offered' }
   }
