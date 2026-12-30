@@ -301,9 +301,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('thread-back')));
     await tester.pumpAndSettle();
     expect(find.byType(ThreadScreen), findsNothing);
-    // The row just opened carries the bar and no marker.
+    // Back ends the open: the row is like any other, and can carry its count
+    // (CANT-456).
     final row = tester.widget<ConversationRow>(find.byKey(const ValueKey('rail-coop')));
-    expect(row.open, isTrue);
+    expect(row.open, isFalse);
   });
 
   testWidgets('the rail shows the connection banner as frame 01 does', (tester) async {

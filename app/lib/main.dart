@@ -170,7 +170,7 @@ class _Shell extends StatefulWidget {
   State<_Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<_Shell> {
+class _ShellState extends State<_Shell> with WidgetsBindingObserver {
   late DateTime _now = widget.clock();
   late final List<ConversationView> _fixtures = fixtureConversations(_now);
   String? _openId;
@@ -178,6 +178,11 @@ class _ShellState extends State<_Shell> {
   /// Which open this is, so that a route popped to make way for another does
   /// not record "none open" over the new one.
   var _opens = 0;
+
+  /// The thread has been popped and its visit not yet ended: it ends once the
+  /// thread has left the screen, so the rule does not vanish from under the
+  /// pop's own animation.
+  var _leaveOwed = false;
   Timer? _minute;
 
   /// The conversation a cold start reopens (CANT-370), drawn in the shell's
@@ -222,6 +227,11 @@ class _ShellState extends State<_Shell> {
     // clock is a weekday a minute later.
     _minute = Timer.periodic(const Duration(minutes: 1), (_) => setState(() => _now = widget.clock()));
     final store = widget.store;
+    WidgetsBinding.instance.addObserver(this);
+    // After the frame: a store that is told may tell its listeners at once.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reportFront(WidgetsBinding.instance.lifecycleState);
+    });
     store?.addListener(_openRequested);
     if (store != null && store.startFailure == null && store.enrolled) {
       _restoring = store.takeRestore();
@@ -239,7 +249,11 @@ class _ShellState extends State<_Shell> {
     if (!mounted || id == null) return;
     final c = store.conversation(id);
     setState(() => _restoring = null);
-    if (c != null) _openThread(store, c, restored: true);
+    if (c != null) {
+      _openThread(store, c, restored: true);
+    } else {
+      _openId = null;
+    }
   }
 
   /// A tapped notification (CANT-53): whatever is over the rail is left and
@@ -255,8 +269,16 @@ class _ShellState extends State<_Shell> {
     _openThread(store, c);
   }
 
+  /// Only `resumed` is in front: with the shade down or in the app switcher
+  /// (`inactive`) nothing is being read.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _reportFront(state);
+
+  void _reportFront(AppLifecycleState? state) => widget.store?.setFront(state == AppLifecycleState.resumed);
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.store?.removeListener(_openRequested);
     _minute?.cancel();
     super.dispose();
@@ -336,23 +358,49 @@ class _ShellState extends State<_Shell> {
   /// back to it; Back to the rail records none open. [restored] is the
   /// cold-start push, which has no transition in.
   void _openThread(AppStore store, ConversationView c, {bool restored = false}) {
+    if (_leaveOwed) {
+      _leaveOwed = false;
+      store.leaveThread();
+    }
     setState(() => _openId = c.id);
     final open = ++_opens;
     store.rememberOpen(c.id);
-    Widget builder(BuildContext _) => _thread(store, c);
+    store.openThread(c.id);
+    Widget builder(BuildContext _) => _thread(store, c, open: open);
     final route = restored ? _RestoredRoute<void>(builder: builder) : MaterialPageRoute<void>(builder: builder);
     Navigator.of(context).push(route).then((_) {
-      if (open == _opens) store.rememberOpen(null);
+      if (open != _opens || !mounted) return;
+      _leaveOwed = true;
+      setState(() => _openId = null);
+      store.setThreadShown(false);
+      store.rememberOpen(null);
+    });
+    route.completed.then((_) {
+      if (open != _opens || !_leaveOwed) return;
+      _leaveOwed = false;
+      store.leaveThread();
     });
   }
 
   // The thread is its own route, so it listens for itself. A conversation the
   // journal has since dropped keeps what was on screen when it was opened.
-  Widget _thread(AppStore store, ConversationView c) => ListenableBuilder(
+  // [open] is which open this is: only the newest reports what is on screen,
+  // and a cold start's first frame, which is no open at all, reports nothing.
+  Widget _thread(AppStore store, ConversationView c, {int? open}) => ListenableBuilder(
         listenable: store,
         builder: (_, _) => ThreadScreen(
           conversation: store.conversation(c.id) ?? c,
           connection: store.connection,
+          onShown: open == null
+              ? null
+              : (shown) {
+                  if (open == _opens) store.setThreadShown(shown);
+                },
+          onVisible: open == null
+              ? null
+              : (ids) {
+                  if (open == _opens) store.setVisible(ids);
+                },
           onRetry: _onRetry,
           onReenroll: _onReenroll,
           onSend: (text) => store.send(c.id, text),
@@ -405,7 +453,9 @@ class _ShellState extends State<_Shell> {
         setState(() => _openId = c.id);
         Navigator.of(context).push(MaterialPageRoute<void>(
           builder: (_) => ThreadScreen(conversation: c, connection: const ConnectionView.live()),
-        ));
+        )).then((_) {
+          if (mounted) setState(() => _openId = null);
+        });
       },
       onYou: _openSpecimens,
     );

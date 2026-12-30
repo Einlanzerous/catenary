@@ -18,6 +18,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import 'metrics.dart';
 import 'store/attach.dart';
@@ -68,7 +69,16 @@ class ThreadScreen extends StatelessWidget {
     this.onSendLinked,
     this.onSendPickedLinked,
     this.onOpenLink,
+    this.onShown,
+    this.onVisible,
   });
+
+  /// Whether this thread's route is the current one.
+  final void Function(bool shown)? onShown;
+
+  /// The ids of the messages whose bottom edge is in the thread's viewport,
+  /// after every layout and scroll.
+  final void Function(Set<String> messageIds)? onVisible;
 
   final ConversationView conversation;
   final ConnectionView connection;
@@ -129,7 +139,6 @@ class ThreadScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CatenaryTokens.of(context);
     final c = conversation;
-    final rows = threadRows(c);
     final mono = TextStyle(fontFamily: fontMono, color: t.textMeta);
     return Scaffold(
       backgroundColor: t.surfaceBase,
@@ -203,39 +212,13 @@ class ThreadScreen extends StatelessWidget {
             ),
             ConnectionBanner(connection: connection, onRetry: onRetry, onReenroll: onReenroll),
             Expanded(
-              // The newest message is what a thread is opened for, so the list
-              // grows from the bottom; a thread shorter than the screen still
-              // starts at the top, under its header.
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ListView(
-                  reverse: true,
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.only(top: 10),
-                  children: [
-                    // The typing indicator is the thread's own last row (10a).
-                    TypingRow(names: c.typing),
-                    for (final row in rows.reversed)
-                      switch (row) {
-                        DayRow(:final day) => _Rule(label: dayLabel(day), color: t.textMeta, line: t.lineHair, top: 4, bottom: 12),
-                        NewRow(:final count) => _Rule(
-                          key: const ValueKey('thread-new'),
-                          label: '$count NEW',
-                          color: t.accentWire,
-                          line: t.accentRule,
-                          top: 14,
-                          bottom: 10,
-                        ),
-                        GroupRow() => MessageGroup(
-                          group: row,
-                          memberCount: c.memberCount,
-                          onRetry: onRetryMessage,
-                          onDiscard: onDiscardMessage,
-                          onOpenLink: onOpenLink,
-                        ),
-                      },
-                  ],
-                ),
+              child: _ThreadLog(
+                conversation: c,
+                onShown: onShown,
+                onVisible: onVisible,
+                onRetryMessage: onRetryMessage,
+                onDiscardMessage: onDiscardMessage,
+                onOpenLink: onOpenLink,
               ),
             ),
             if (onSend == null)
@@ -259,6 +242,342 @@ class ThreadScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// How close to the bottom still counts as at it (the web client's 4px).
+const double _atBottom = 4;
+
+/// A box that keeps its height, for a row of the list or one message of a
+/// row. A viewport may read it while laying out, where it may not ask a
+/// grandchild its size. [messageId] is null for a row.
+class _Measured extends SingleChildRenderObjectWidget {
+  const _Measured({this.messageId, this.anchor, required Widget super.child});
+
+  final String? messageId;
+
+  /// What the message keeps through its ack: `client_id` where it has one.
+  final String? anchor;
+
+  @override
+  _RenderMeasured createRenderObject(BuildContext context) => _RenderMeasured()
+    ..messageId = messageId
+    ..anchor = anchor;
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasured renderObject) => renderObject
+    ..messageId = messageId
+    ..anchor = anchor;
+}
+
+class _RenderMeasured extends RenderProxyBox {
+  String? messageId;
+  String? anchor;
+  var height = 0.0;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    height = size.height;
+  }
+}
+
+/// Every message laid out under [o], with how far below [o]'s top its lower
+/// edge is.
+void _messagesUnder(RenderObject o, double dy, void Function(_RenderMeasured message, double bottom) found) {
+  o.visitChildren((child) {
+    final data = child.parentData;
+    final top = dy + (data is BoxParentData ? data.offset.dy : 0);
+    if (child is _RenderMeasured && child.messageId != null) {
+      found(child, top + child.height);
+    } else {
+      _messagesUnder(child, top, found);
+    }
+  });
+}
+
+// Only your own `client_id`s: two senders' could collide, and a key may not.
+String _keyOf(ThreadMessage m) => m.mine ? m.clientId ?? m.id : m.id;
+
+/// The thread's messages. THE LIST HOLDS ITS PLACE: at the bottom it follows
+/// whatever arrives, and so it does for a message of your own; scrolled up,
+/// what is on screen stays where it is. It reports whether its route is shown
+/// and which messages are on screen, for the read marks.
+class _ThreadLog extends StatefulWidget {
+  const _ThreadLog({
+    required this.conversation,
+    this.onShown,
+    this.onVisible,
+    this.onRetryMessage,
+    this.onDiscardMessage,
+    this.onOpenLink,
+  });
+
+  final ConversationView conversation;
+  final void Function(bool shown)? onShown;
+  final void Function(Set<String> messageIds)? onVisible;
+  final Future<void> Function(String clientId)? onRetryMessage;
+  final Future<void> Function(String clientId)? onDiscardMessage;
+  final void Function(String url)? onOpenLink;
+
+  @override
+  State<_ThreadLog> createState() => _ThreadLogState();
+}
+
+class _ThreadLogState extends State<_ThreadLog> {
+  late final _HoldingController _scroll = _HoldingController(this);
+  final _list = GlobalKey();
+  var _shown = true;
+  var _reporting = false;
+
+  /// Go to the bottom at the next layout.
+  var _follow = false;
+
+  /// Where messages' lower edges stood at the last layout, measured up from
+  /// the bottom of the log, the best to hold first.
+  List<(String, double)> _anchors = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_report);
+    _report();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = ModalRoute.isCurrentOf(context) ?? true;
+    if (shown != _shown) {
+      _shown = shown;
+      _report();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_ThreadLog old) {
+    super.didUpdateWidget(old);
+    final before = old.conversation.messages;
+    final after = widget.conversation.messages;
+    final held = {for (final m in before) _keyOf(m)};
+    var newest = 0;
+    for (var i = 0; i < before.length - old.conversation.unacked; i++) {
+      if (before[i].seq > newest) newest = before[i].seq;
+    }
+    // Your own send, not your older messages arriving from a sync.
+    final sent = after.any((m) => m.mine && m.seq > newest && !held.contains(_keyOf(m)));
+    final position = _scroll.hasClients ? _scroll.position : null;
+    if (position != null && (sent || position.pixels <= _atBottom)) {
+      _follow = true;
+      // For this frame's layout and no later one.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _follow = false);
+    }
+    _report();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// After this frame: whether the route is shown, and what is on screen.
+  void _report() {
+    if (_reporting || (widget.onShown == null && widget.onVisible == null)) return;
+    _reporting = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reporting = false;
+      if (!mounted) return;
+      widget.onShown?.call(_shown);
+      final seen = _onScreen();
+      if (seen != null) widget.onVisible?.call(seen);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Set<String>? _onScreen() {
+    final box = _list.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    final seen = <String>{};
+    void visit(RenderObject o) {
+      if (o is _RenderMeasured && o.messageId != null && o.hasSize) {
+        final bottom = o.localToGlobal(Offset(0, o.size.height), ancestor: box).dy;
+        // A pixel of grace for fractional layout.
+        if (bottom > 0 && bottom <= box.size.height + 1) seen.add(o.messageId!);
+        return;
+      }
+      o.visitChildren(visit);
+    }
+
+    box.visitChildren(visit);
+    return seen;
+  }
+
+  /// The messages the list has laid out, newest first, with the distance of
+  /// each one's lower edge from the bottom of the log.
+  List<(String, double)> _laidOut() {
+    RenderSliverMultiBoxAdaptor? sliver;
+    void find(RenderObject o) {
+      if (o is RenderSliverMultiBoxAdaptor) {
+        sliver = o;
+      } else if (sliver == null) {
+        o.visitChildren(find);
+      }
+    }
+
+    _list.currentContext?.findRenderObject()?.visitChildren(find);
+    final found = <(String, double)>[];
+    for (var child = sliver?.firstChild; child != null; child = sliver!.childAfter(child)) {
+      final offset = (child.parentData! as SliverMultiBoxAdaptorParentData).layoutOffset;
+      _RenderMeasured? row;
+      void findRow(RenderObject o) {
+        if (o is _RenderMeasured) {
+          row = o;
+        } else if (row == null) {
+          o.visitChildren(findRow);
+        }
+      }
+
+      findRow(child);
+      if (row == null || offset == null) continue;
+      final ends = <(String, double)>[];
+      // The list is reversed: a row's offset is its lower edge.
+      _messagesUnder(row!, 0, (m, bottom) => ends.add((m.anchor!, offset + row!.height - bottom)));
+      found.addAll(ends.reversed);
+    }
+    return found;
+  }
+
+  /// Called after each layout of the list: how far the position must move for
+  /// what is on screen to stay where it was.
+  double _correction(double pixels, double viewport) {
+    _report();
+    if (_follow) {
+      _anchors = const [];
+      if (pixels != 0) return -pixels;
+    }
+    final ends = _laidOut();
+    // A pass with nothing to measure says nothing about where things stood.
+    if (ends.isEmpty) return 0;
+    if (pixels > _atBottom) {
+      final now = Map.fromEntries([for (final (key, at) in ends) MapEntry(key, at)]);
+      for (final (key, was) in _anchors) {
+        final at = now[key];
+        if (at == null) continue;
+        if ((at - was).abs() > 0.5) {
+          _anchors = [(key, at)];
+          return at - was;
+        }
+        break;
+      }
+    }
+    // The topmost of those on screen is held first: nothing that arrives below
+    // moves what is between it and the reader.
+    final top = pixels + viewport;
+    _anchors = [
+      ...ends.where((e) => e.$2 <= top).toList().reversed,
+      ...ends.where((e) => e.$2 > top),
+    ];
+    return 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CatenaryTokens.of(context);
+    final c = widget.conversation;
+    final rows = threadRows(c);
+    final keys = <String>[];
+    for (var i = 0; i < rows.length; i++) {
+      keys.add(switch (rows[i]) {
+        // A date is followed by the run it dates.
+        DayRow() => 'day-${_keyOf((rows[rows[i + 1] is NewRow ? i + 2 : i + 1] as GroupRow).first)}',
+        NewRow() => 'new',
+        GroupRow(:final first) => 'run-${_keyOf(first)}',
+      });
+    }
+    // The typing indicator is the thread's own last row (10a), and the list's
+    // first: it grows from the bottom.
+    final newestFirst = ['typing', ...keys.reversed];
+    final at = {for (var i = 0; i < newestFirst.length; i++) newestFirst[i]: i};
+
+    Widget row(ThreadRow row) => switch (row) {
+          DayRow(:final day) => _Rule(label: dayLabel(day), color: t.textMeta, line: t.lineHair, top: 4, bottom: 12),
+          NewRow(:final count) => _Rule(
+              key: const ValueKey('thread-new'),
+              label: '$count NEW',
+              color: t.accentWire,
+              line: t.accentRule,
+              top: 14,
+              bottom: 10,
+            ),
+          GroupRow() => MessageGroup(
+              group: row,
+              memberCount: c.memberCount,
+              onRetry: widget.onRetryMessage,
+              onDiscard: widget.onDiscardMessage,
+              onOpenLink: widget.onOpenLink,
+            ),
+        };
+
+    // The newest message is what a thread is opened for, so the list grows
+    // from the bottom; a thread shorter than the screen still starts at the
+    // top, under its header.
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ListView.builder(
+        key: _list,
+        controller: _scroll,
+        reverse: true,
+        shrinkWrap: true,
+        padding: const EdgeInsets.only(top: 10),
+        itemCount: newestFirst.length,
+        findChildIndexCallback: (key) => at[(key as ValueKey<String>).value],
+        itemBuilder: (_, i) {
+          final key = newestFirst[i];
+          return KeyedSubtree(
+            key: ValueKey(key),
+            child: _Measured(
+              child: i == 0 ? TypingRow(names: c.typing) : row(rows[rows.length - i]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _HoldingController extends ScrollController {
+  _HoldingController(this.log);
+
+  final _ThreadLogState log;
+
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
+      _HoldingPosition(log, physics: physics, context: context, oldPosition: oldPosition);
+}
+
+/// A position that is corrected within the layout that moved the content, so
+/// no frame shows it elsewhere.
+class _HoldingPosition extends ScrollPositionWithSingleContext {
+  _HoldingPosition(this.log, {required super.physics, required super.context, super.oldPosition});
+
+  final _ThreadLogState log;
+
+  @override
+  void correctBy(double correction) {
+    // The list's own correction moves the rows it has laid out with it.
+    log._anchors = [for (final (key, offset) in log._anchors) (key, offset + correction)];
+    super.correctBy(correction);
+  }
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final correction = log._correction(pixels, viewportDimension);
+    if (correction != 0) {
+      super.correctBy(correction);
+      return false;
+    }
+    return super.applyContentDimensions(minScrollExtent, maxScrollExtent);
   }
 }
 
@@ -750,16 +1069,25 @@ class MessageGroup extends StatelessWidget {
                 ),
             ],
           ),
-          for (final m in group.messages) ...[
-            ..._body(t, m),
-            // RETRY and DELETE sit under the message they act on.
-            if (mine && m.status == MessageStatus.failed)
-              _FailedActions(
-                reason: m.failure,
-                onRetry: onRetry == null ? null : () => onRetry!(m.id),
-                onDiscard: onDiscard == null ? null : () => onDiscard!(m.id),
+          for (final m in group.messages)
+            _Measured(
+              messageId: m.id,
+              anchor: _keyOf(m),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ..._body(t, m),
+                  // RETRY and DELETE sit under the message they act on.
+                  if (mine && m.status == MessageStatus.failed)
+                    _FailedActions(
+                      reason: m.failure,
+                      onRetry: onRetry == null ? null : () => onRetry!(m.id),
+                      onDiscard: onDiscard == null ? null : () => onDiscard!(m.id),
+                    ),
+                ],
               ),
-          ],
+            ),
         ],
       ),
     );
