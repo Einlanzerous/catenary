@@ -33,6 +33,8 @@ export 'src/outbox/types.dart';
 export 'src/pairchange.dart';
 export 'src/project.dart';
 export 'src/push_api.dart';
+export 'src/read_marks.dart';
+export 'src/read_rule.dart';
 export 'src/refresh.dart';
 export 'src/refused.dart';
 export 'src/seams.dart';

@@ -545,6 +545,16 @@ if command -v dart >/dev/null; then
 else
   printf '   \033[33mSKIP\033[0m dart not on PATH — the Dart half of the rule-mutation proof.\n'
 fi
+
+# CANT-455: the read-mark table (schema/vectors/read-mark.json) the same way.
+# The mark's cut back to the unbroken run of held messages is removed, so a
+# hole is marked past, and the Dart client's test must go red.
+step "CANT-455 · a deliberate edit to the Dart read-mark rule fails its test"
+if command -v dart >/dev/null; then
+  _mut_check dart-client/lib/src/read_rule.dart 's/final mark = end < highestSeen ? end : highestSeen;/final mark = highestSeen;/' "a mutated Dart read-mark rule fails dart test read_mark_test.dart" dart-client 'dart test test/read_mark_test.dart --no-color'
+else
+  printf '   \033[33mSKIP\033[0m dart not on PATH — the Dart read-mark mutation proof.\n'
+fi
 trap - EXIT INT TERM
 
 # `smoke` chains CANT-161's `npm run outbox` (node:test): the criteria as
