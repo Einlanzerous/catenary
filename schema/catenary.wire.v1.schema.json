@@ -169,7 +169,7 @@
         },
         "url": {
           "type": "string",
-          "description": "Media URL. Opaque to the client; stable, not time-limited."
+          "description": "Media URL; stable, not time-limited. This server serves it relative to its own origin under `/media/`. A client may rely on that path prefix only: it may replace `/media/` with `/device-media/` to fetch the same bytes with its access token, and may append `&v=thumb` to an image URL. Everything after the prefix is opaque."
         },
         "duration_ms": {
           "$ref": "#/$defs/DurationMs"
@@ -205,7 +205,8 @@
           "const": "image"
         },
         "url": {
-          "type": "string"
+          "type": "string",
+          "description": "Media URL; stable, not time-limited. This server serves it relative to its own origin under `/media/`. A client may rely on that path prefix only: it may replace `/media/` with `/device-media/` to fetch the same bytes with its access token, and may append `&v=thumb` to an image URL. Everything after the prefix is opaque."
         },
         "filename": {
           "type": "string"
@@ -258,7 +259,7 @@
         },
         "image_url": {
           "type": "string",
-          "description": "A stable signed media URL for the card image, like ImageAttachment.url, with the same &v=thumb variant. Absent for a text-only card."
+          "description": "A stable signed media URL for the card image, with the same form and client rules as ImageAttachment.url. Absent for a text-only card."
         },
         "image_width": {
           "type": "integer",

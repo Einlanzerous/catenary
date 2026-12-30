@@ -538,7 +538,10 @@ export function encodeTranscript(v: Transcript): Record<string, unknown> {
 
 export interface VoiceAttachment {
   readonly kind: "voice"
-  // Media URL. Opaque to the client; stable, not time-limited.
+  // Media URL; stable, not time-limited. This server serves it relative to its own
+  // origin under `/media/`. A client may rely on that path prefix only: it may replace
+  // `/media/` with `/device-media/` to fetch the same bytes with its access token, and
+  // may append `&v=thumb` to an image URL. Everything after the prefix is opaque.
   url: string
   durationMs: DurationMs
   // Amplitude peaks 0–100, computed server-side ONCE and stored with the message.
@@ -577,6 +580,10 @@ export function encodeVoiceAttachment(v: VoiceAttachment): Record<string, unknow
 
 export interface ImageAttachment {
   readonly kind: "image"
+  // Media URL; stable, not time-limited. This server serves it relative to its own
+  // origin under `/media/`. A client may rely on that path prefix only: it may replace
+  // `/media/` with `/device-media/` to fetch the same bytes with its access token, and
+  // may append `&v=thumb` to an image URL. Everything after the prefix is opaque.
   url: string
   filename: string
   // Stored intrinsic width. The client caps the rendered box at 340x400 from this ratio,
@@ -639,8 +646,8 @@ export interface LinkAttachment {
   // Deprecated (CANT-331): no longer set by the server; cards made before CANT-331 may
   // carry the page's og:site_name. Never the host a client shows: derive that from url.
   siteName?: string
-  // A stable signed media URL for the card image, like ImageAttachment.url, with the
-  // same &v=thumb variant. Absent for a text-only card.
+  // A stable signed media URL for the card image, with the same form and client rules as
+  // ImageAttachment.url. Absent for a text-only card.
   imageUrl?: string
   // Stored intrinsic width of the card image. Present together with image_height, or not
   // at all.

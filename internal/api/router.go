@@ -223,7 +223,8 @@ type Deps struct {
 	LinkPreview LinkPreviewFunc
 
 	// MediaSigner, MediaStore and MediaInfo together register GET /media/{key}
-	// (CANT-311); with any nil the route does not exist.
+	// (CANT-311); with any nil the route does not exist. With Caller as well
+	// they also register GET /device-media/{key} (CANT-463).
 	MediaSigner *media.Signer
 	MediaStore  media.Store
 	MediaInfo   MediaInfoFunc
@@ -370,6 +371,9 @@ func NewRouter(d Deps) http.Handler {
 
 	if d.MediaSigner != nil && d.MediaStore != nil && d.MediaInfo != nil {
 		mux.HandleFunc("GET /media/{key}", mediaHandler(d))
+		if d.Caller != nil {
+			mux.HandleFunc("GET /device-media/{key}", deviceMediaHandler(d))
+		}
 	}
 
 	if d.Enroll != nil {

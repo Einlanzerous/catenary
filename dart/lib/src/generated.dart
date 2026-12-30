@@ -752,7 +752,10 @@ final class VoiceAttachment implements Attachment {
   @override
   String get kind => "voice";
 
-  /// Media URL. Opaque to the client; stable, not time-limited.
+  /// Media URL; stable, not time-limited. This server serves it relative to its own
+  /// origin under `/media/`. A client may rely on that path prefix only: it may replace
+  /// `/media/` with `/device-media/` to fetch the same bytes with its access token, and
+  /// may append `&v=thumb` to an image URL. Everything after the prefix is opaque.
   final String url;
 
   final DurationMs durationMs;
@@ -803,6 +806,10 @@ final class ImageAttachment implements Attachment {
   @override
   String get kind => "image";
 
+  /// Media URL; stable, not time-limited. This server serves it relative to its own
+  /// origin under `/media/`. A client may rely on that path prefix only: it may replace
+  /// `/media/` with `/device-media/` to fetch the same bytes with its access token, and
+  /// may append `&v=thumb` to an image URL. Everything after the prefix is opaque.
   final String url;
 
   final String filename;
@@ -886,8 +893,8 @@ final class LinkAttachment implements Attachment {
   /// carry the page's og:site_name. Never the host a client shows: derive that from url.
   final String? siteName;
 
-  /// A stable signed media URL for the card image, like ImageAttachment.url, with the
-  /// same &v=thumb variant. Absent for a text-only card.
+  /// A stable signed media URL for the card image, with the same form and client rules as
+  /// ImageAttachment.url. Absent for a text-only card.
   final String? imageUrl;
 
   /// Stored intrinsic width of the card image. Present together with image_height, or not
