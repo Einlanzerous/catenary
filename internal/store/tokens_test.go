@@ -25,7 +25,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Criterion 3 — one encoding, and it has to survive a subprotocol header
+// Criterion 3 — one token pattern, and it has to survive a subprotocol header
 
 // base64urlToken is the wire schema's `Token` pattern, restated here so the Go
 // side is held to the same rule the TypeScript and Dart decoders are.
@@ -43,14 +43,19 @@ var base64urlToken = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var rfc7230Token = regexp.MustCompile(`^[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+$`)
 
 func TestEveryCredentialIsLegalAsASubprotocolValue(t *testing.T) {
-	// Enough draws that a rare character class would show up. base64url over 32
-	// random bytes has 64 possible characters per position, so 500 tokens is
-	// ~21,500 characters and every legal symbol appears many times over.
+	// Enough draws that a rare character class would show up. A token has at
+	// most 64 possible characters per position, so 500 tokens is ~21,500
+	// characters and every symbol a draw uses appears many times over. Both
+	// draws, because each produces a credential.
 	seen := map[string]bool{}
-	for range 500 {
-		plaintext, hash, err := MintToken()
+	for i := range 1000 {
+		mint := MintToken
+		if i%2 == 1 {
+			mint = MintEnrollmentToken
+		}
+		plaintext, hash, err := mint()
 		if err != nil {
-			t.Fatalf("MintToken: %v", err)
+			t.Fatalf("mint: %v", err)
 		}
 		if !base64urlToken.MatchString(plaintext) {
 			t.Fatalf("token %q is not 43 characters of the base64url alphabet, which is what "+
@@ -65,7 +70,7 @@ func TestEveryCredentialIsLegalAsASubprotocolValue(t *testing.T) {
 			t.Fatalf("hash is %d bytes, want a 32-byte sha256 digest", len(hash))
 		}
 		if seen[plaintext] {
-			t.Fatalf("MintToken returned a duplicate in 500 draws: %q", plaintext)
+			t.Fatalf("a duplicate in 1000 draws: %q", plaintext)
 		}
 		seen[plaintext] = true
 	}

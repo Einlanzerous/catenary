@@ -6,7 +6,7 @@ package store
 // THE MODEL IS FOUR SHAPES AND NOT TWO. The ticket names short-lived access
 // and per-device rotating refresh; R6 settled the bootstrap ENROLLMENT token
 // before this ticket existed, and a recorded ruling settled the BOT token. All
-// four are minted here, in one encoding, and verified through one seam.
+// four are minted here, to one token pattern, and verified through one seam.
 //
 // WHERE THE EXCHANGE IS. The refresh-for-access rotation is a sub-task of
 // CANT-29 filed review_mode: full (ruling 5), so that it gets the same
@@ -24,6 +24,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/big"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -149,12 +150,13 @@ const (
 // swept hash can be re-bound to a different family", not "harmless".
 const SpentCredentialRetention = RefreshTokenLifetime + 7*24*time.Hour
 
-// TokenBytes is the entropy behind every credential this service issues.
+// TokenBytes is the entropy behind the three shapes MintToken draws: access,
+// refresh and bot. The enrollment token is MintEnrollmentToken's.
 //
-// ONE LENGTH FOR ALL FOUR SHAPES. A shape-specific length would leak which
-// kind of credential a string is to anyone who saw one, and it would give the
-// enrollment token — the only one a person ever handles — its own quiet
-// pressure to be shortened.
+// ONE LENGTH AND ONE PATTERN FOR ALL FOUR SHAPES. A shape-specific length would
+// say which kind of credential a string is to anyone who saw one. The
+// enrollment token's narrower alphabet makes its kind very likely to be guessed
+// from the string; that is accepted (CANT-448), so that a person can read it.
 const TokenBytes = 32
 
 // MintToken returns a new credential and the hash to store for it.
@@ -185,15 +187,44 @@ func MintToken() (plaintext string, hash []byte, err error) {
 	return plaintext, HashToken(plaintext), nil
 }
 
+// enrollmentAlphabet is base64url's alphabet without `O o 0 I l 1 - _`: 24
+// upper case, 24 lower case and 8 digits. An enrollment token is the one
+// credential a person may have to read and type, and those are what they
+// misread.
+const enrollmentAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+
+// enrollmentTokenChars is the length the wire schema's `Token` pattern requires,
+// and the length of what MintToken returns.
+const enrollmentTokenChars = 43
+
+// MintEnrollmentToken returns a new enrollment token and the hash to store for
+// it: 43 characters of enrollmentAlphabet, about 250 bits (CANT-448).
+//
+// EACH CHARACTER IS ITS OWN rand.Int, which is uniform over the alphabet. A
+// random byte taken modulo 56 is not: it favors the first 32 characters.
+func MintEnrollmentToken() (plaintext string, hash []byte, err error) {
+	symbols := big.NewInt(int64(len(enrollmentAlphabet)))
+	raw := make([]byte, enrollmentTokenChars)
+	for i := range raw {
+		n, err := rand.Int(rand.Reader, symbols)
+		if err != nil {
+			return "", nil, fmt.Errorf("store: mint enrollment token: %w", err)
+		}
+		raw[i] = enrollmentAlphabet[n.Int64()]
+	}
+	plaintext = string(raw)
+	return plaintext, HashToken(plaintext), nil
+}
+
 // HashToken is how a presented credential becomes a lookup key.
 //
 // SHA-256 AND NOT A PASSWORD KDF, DELIBERATELY. Argon2 or bcrypt is the right
 // answer for something a person chose and the wrong one for these. A token is
-// 32 bytes from a CSPRNG, so there is no dictionary and no candidate set for a
-// slow hash to slow an attacker down over — and ruling 0 makes verification an
-// indexed point-read on every authenticated request, which a per-row salt
-// makes impossible. The entropy is the defence. The hash is only here so that
-// a leaked database is not a set of working credentials.
+// 249 bits or more from a CSPRNG, so there is no dictionary and no candidate
+// set for a slow hash to slow an attacker down over — and ruling 0 makes
+// verification an indexed point-read on every authenticated request, which a
+// per-row salt makes impossible. The entropy is the defence. The hash is only
+// here so that a leaked database is not a set of working credentials.
 func HashToken(plaintext string) []byte {
 	sum := sha256.Sum256([]byte(plaintext))
 	return sum[:]
@@ -595,7 +626,7 @@ func (s *Store) MintDeviceEnrollment(ctx context.Context, c Caller) (IssuedToken
 // and nil for the provisioning surface or a host command. The second return is
 // the token row's id, for a log line.
 func issueEnrollmentTokenTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, lifetime time.Duration, mintedBy *uuid.UUID) (IssuedToken, uuid.UUID, error) {
-	plaintext, hash, err := MintToken()
+	plaintext, hash, err := MintEnrollmentToken()
 	if err != nil {
 		return IssuedToken{}, uuid.Nil, err
 	}

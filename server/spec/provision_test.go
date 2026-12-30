@@ -67,7 +67,8 @@ const provisionSpecPath = "../../provision/openapi.yaml"
 const provisionToken = "not-a-secret-just-a-Test-token-1"
 
 // A token-shaped enrollment credential: 43 characters of base64url, which is
-// what store.MintToken produces and what the contract's Token pattern describes.
+// what the contract's Token pattern describes. store.MintEnrollmentToken draws
+// from a narrower set; a token issued before CANT-448 may use all of it.
 const enrollmentToken = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
 
 func loadProvisionSpec(t *testing.T) *openapi3.T {
