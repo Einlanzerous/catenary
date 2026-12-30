@@ -83,7 +83,7 @@ export function markFor({ record, messages }: Holding, seen: number): number | u
   if (!seqs.has(start)) return undefined
   let end = start
   while (end < seen && seqs.has(end + 1)) end++
-  return seen
+  return Math.min(seen, end)
 }
 
 /** A thread follows an arrival only when it is already at the bottom, or the
