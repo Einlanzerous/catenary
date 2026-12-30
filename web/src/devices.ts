@@ -63,6 +63,38 @@ export function metaLine(d: Device, opts: { now: Date; isThis: boolean }): strin
   return [kindWord(d.kind), client, seen].join(' · ')
 }
 
+/** `ADDED FROM WORK LAPTOP` (ACC-12), from the name of the device `added_by`
+ *  points at. Absent, never UNKNOWN, when the server does not say or the list
+ *  does not hold that device (canvas note 46). */
+export function addedFromLine(d: Device, devices: readonly Device[]): string | undefined {
+  const by = devices.find((o) => o.id === d.addedBy)
+  return by === undefined ? undefined : `ADDED FROM ${by.name.toUpperCase()}`
+}
+
+/**
+ * What the sign-in field holds, as a token: an invitation link
+ * `https://<host>/#enroll=<token>` gives its token, anything else is itself.
+ * The same shape `parseEnrollLink` (app/lib/store/enrollment.dart) accepts.
+ * The link's origin is ignored: this client only ever enrolls with the server
+ * that served it.
+ */
+export function enrollTokenFrom(pasted: string): string {
+  const text = pasted.trim()
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return text
+  }
+  const link =
+    (url.protocol === 'http:' || url.protocol === 'https:') &&
+    url.username === '' &&
+    url.password === '' &&
+    !text.split('#')[0].includes('?') &&
+    url.pathname === '/'
+  return (link ? /^#enroll=([A-Za-z0-9_-]{43})$/.exec(url.hash)?.[1] : undefined) ?? text
+}
+
 const BROWSERS: ReadonlyArray<[RegExp, string]> = [
   // Order matters: Edge and Opera carry `Chrome/`, Chrome carries `Safari/`.
   [/Edg(?:e|A|iOS)?\//, 'EDGE'],

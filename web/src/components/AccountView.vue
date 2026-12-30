@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   accountState,
   beginReenroll,
@@ -10,10 +10,12 @@ import {
   revokeDevice,
   revokeOtherDevices,
 } from '@/account'
-import { isUnused, metaLine } from '@/devices'
+import { acknowledgeDevices } from '@/device-notice'
+import { addedFromLine, isUnused, metaLine } from '@/devices'
 import { isPlainEnter } from '@/lib/ime'
 import { closeAccount, state, user } from '@/store'
 import type { Device } from '@/wire/generated'
+import AddDevice from './AddDevice.vue'
 
 /**
  * CANT-38 — log in (enroll) and name the device; CANT-396 — the devices view,
@@ -45,6 +47,16 @@ const isThis = (d: Device) => d.id === accountState.deviceId
 /** Derived from the list, never stored: what "sign out everywhere else" hits. */
 const others = computed(() => live.value.filter((d) => !isThis(d)).length)
 const onlyThis = computed(() => live.value.length > 0 && others.value === 0)
+
+// Opening the devices is being told (CANT-430): every list read while this view
+// is on screen settles the new-device notice for what it shows.
+watch(
+  () => accountState.devices,
+  (devices) => {
+    if (accountState.mode !== 'sessions' || document.visibilityState !== 'visible') return
+    acknowledgeDevices(state.me, devices.map((d) => d.id))
+  },
+)
 
 /** One clock for the render: a stale flag and a last-seen word must agree. */
 const now = ref(new Date())
@@ -253,6 +265,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     · <span class="unused">UNUSED 30+ DAYS</span>
                   </template>
                 </div>
+                <div v-if="addedFromLine(d, accountState.devices)" class="meta added">
+                  {{ addedFromLine(d, accountState.devices) }}
+                </div>
               </div>
 
               <div v-if="renamingId === d.id" class="actions">
@@ -285,11 +300,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <p v-if="onlyThis" class="empty inside">No other devices. Anything you sign in on shows up here.</p>
         </div>
 
-        <!-- Add a device: static text, no control (the enrollment flow is its own decision). -->
-        <div class="add">
-          <p class="add-title">Add a device</p>
-          <p class="add-text">Ask whoever runs this server for a new enrollment token, and paste it on the new device.</p>
-        </div>
+        <!-- Add a device (CANT-430): the control when the server offers it, ACC-07's
+             sentence when it does not, and neither until a read has said which. -->
+        <AddDevice v-if="accountState.canAddDevice" />
+        <p v-else-if="accountState.devices.length" class="add-hint">
+          Ask whoever runs this server for a new enrollment token, and paste it on the new device.
+        </p>
 
         <div v-if="others > 0" class="bulk">
           <button class="outline" type="button" :disabled="accountState.busy" @click="signOutOthers">SIGN OUT EVERYWHERE ELSE</button>
@@ -550,6 +566,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.device .meta.added {
+  margin-top: 3px;
+}
 .device.ended .name {
   font-weight: 400;
   color: var(--text-secondary);
@@ -716,19 +735,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 /* ── add a device, and the one bulk action ─────────────────── */
-.add {
-  padding: 14px 18px;
+.body .add-hint {
   margin-top: var(--s4);
-  border: 1px dashed var(--line-edge);
-}
-.add-title {
-  font-size: 13.5px;
-  color: var(--text-primary);
-}
-.add-text {
-  margin-top: 3px;
-  font: var(--type-secondary);
-  line-height: 18px;
+  font-size: 12.5px;
+  line-height: 19px;
   color: var(--text-secondary);
 }
 

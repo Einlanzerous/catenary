@@ -42,7 +42,18 @@ import {
   type Lock,
   type Terminal,
 } from '@/transport'
-import { decodeDeviceListResponse, decodeDeviceRevokeOthersResponse, encodeDevicePatchRequest, type Device, type DevicePatchRequest } from '@/wire/generated'
+import { clearDeviceNotice } from '@/device-notice'
+import { enrollTokenFrom } from '@/devices'
+import {
+  decodeDeviceEnrollmentResponse,
+  decodeDeviceListResponse,
+  decodeDeviceRevokeOthersResponse,
+  decodeServerError,
+  encodeDevicePatchRequest,
+  type Device,
+  type DeviceListResponse,
+  type DevicePatchRequest,
+} from '@/wire/generated'
 
 export type AccountMode = 'login' | 'sessions'
 
@@ -60,6 +71,9 @@ interface AccountState {
   /** The caller's own devices, oldest first, revoked ones included — exactly
    *  as `GET /devices` serves them (CANT-117). */
   devices: Device[]
+  /** The last `GET /devices` said `can_add_device: true` (CANT-430). False until
+   *  a read has; the add control is offered on this and nothing else. */
+  canAddDevice: boolean
   /** What a person-initiated change (rename, revoke, sign out everywhere else)
    *  said when it failed, shown over the list. Its own field: `error` is the
    *  LOAD's, rewritten by every read, and a failed change must not be swallowed
@@ -87,6 +101,7 @@ export const accountState: AccountState = reactive({
   error: null,
   sessionError: null,
   devices: [],
+  canAddDevice: false,
   actionError: null,
   errorCode: null,
   deviceId: null,
@@ -131,6 +146,7 @@ export function configureAccount(next: AccountSeams = {}): void {
   accountState.busy = false
   accountState.error = null
   accountState.devices = []
+  accountState.canAddDevice = false
   accountState.actionError = null
   accountState.errorCode = null
   accountState.deviceId = null
@@ -334,7 +350,8 @@ export async function login(enrollmentToken: string, deviceName: string): Promis
     }
     const stored = await enrollDevice(
       { baseUrl: seams.baseUrl, ...(seams.fetch ? { fetch: seams.fetch } : {}) },
-      enrollmentToken,
+      // A pasted invitation link is a token with an address around it.
+      enrollTokenFrom(enrollmentToken),
       deviceName,
     )
     // Past this line the token is spent, and a failure is this device's. It is
@@ -354,6 +371,7 @@ export async function login(enrollmentToken: string, deviceName: string): Promis
     accountState.terminal = NOT_TERMINAL
     accountState.mode = 'sessions'
     accountState.deviceId = stored.deviceId
+    accountState.canAddDevice = false // the next read says for this account
     for (const fn of [...enrolledFns]) {
       try {
         fn()
@@ -385,7 +403,7 @@ class DevicesHttpError extends Error {
 /** One `GET /devices`; null for Catenary's own 401 — mirrors
  *  `transport.ts`'s `syncOnce`, the one place this protocol already reads a
  *  refusal from the body rather than the status alone. */
-async function devicesOnce(c: CredentialSeam, presented: Credential): Promise<Device[] | null> {
+async function devicesOnce(c: CredentialSeam, presented: Credential): Promise<DeviceListResponse | null> {
   const res = await httpFetch(`${seams.baseUrl}/devices`, {
     headers: { Authorization: `Bearer ${presented.accessToken}` },
   })
@@ -396,7 +414,7 @@ async function devicesOnce(c: CredentialSeam, presented: Credential): Promise<De
   }
   if (res.status !== 200) throw new DevicesHttpError(res.status)
   c.answered()
-  return decodeDeviceListResponse(JSON.parse(body)).devices
+  return decodeDeviceListResponse(JSON.parse(body))
 }
 
 /** What `authedRequest` answers: the status and the unread body of a genuine
@@ -404,6 +422,8 @@ async function devicesOnce(c: CredentialSeam, presented: Credential): Promise<De
 export interface AuthedResponse {
   status: number
   body: string
+  /** The server's `Date` header, for a caller that measures from its clock. */
+  date: string | null
   /** Mark the answer genuine (CANT-127's hold). The CALLER does it, once it
    *  has decoded a body that is Catenary's: a proxy's 502 or a captive
    *  portal's 200 is not an answer from Catenary, exactly as `devicesOnce`
@@ -447,7 +467,7 @@ export async function authedRequest(path: string, init: { method?: string; json?
       c.answered()
       return null
     }
-    return { status: res.status, body, answered: () => c.answered() }
+    return { status: res.status, body, date: res.headers.get('Date'), answered: () => c.answered() }
   }
   const presented = await c.current()
   let out = await once(presented)
@@ -464,27 +484,108 @@ export async function authedRequest(path: string, init: { method?: string; json?
 export const LOAD_FAILED_TEXT = 'The server did not answer. Nothing was changed.'
 export const LOAD_REFUSED_TEXT = 'The server answered with an error. Nothing was changed.'
 
+/** One authenticated `GET /devices`, with the refresh-and-retry. */
+async function fetchDevices(): Promise<DeviceListResponse> {
+  const c = await credential()
+  await c.refreshIfDue()
+  const presented = await c.current()
+  let list = await devicesOnce(c, presented)
+  if (list === null) {
+    list = (await c.onSyncUnauthorized(presented)) ? await devicesOnce(c, await c.current()) : null
+    if (list === null) throw new Error('devices: 401 unauthorized')
+  }
+  return list
+}
+
+// Reads are numbered as they start; one that finishes after a later one has
+// started is older than what that one will show, and is dropped.
+let reads = 0
+
+function showDevices(list: DeviceListResponse): void {
+  accountState.devices = list.devices
+  accountState.canAddDevice = list.canAddDevice === true
+}
+
 /** `GET /devices` — the caller's own devices, as the generated wire type. */
 export async function loadDevices(): Promise<void> {
+  const n = ++reads
   accountState.busy = true
   accountState.error = null
   accountState.errorCode = null
   try {
-    const c = await credential()
-    await c.refreshIfDue()
-    const presented = await c.current()
-    let devices = await devicesOnce(c, presented)
-    if (devices === null) {
-      devices = (await c.onSyncUnauthorized(presented)) ? await devicesOnce(c, await c.current()) : null
-      if (devices === null) throw new Error('devices: 401 unauthorized')
-    }
-    accountState.devices = devices
+    const list = await fetchDevices()
+    if (n === reads) showDevices(list)
   } catch (e) {
+    if (n !== reads) return
     accountState.error = e instanceof DevicesHttpError ? LOAD_REFUSED_TEXT : LOAD_FAILED_TEXT
     accountState.errorCode = e instanceof DevicesHttpError ? `ACCOUNT · ${e.status}` : null
   } finally {
     accountState.busy = false
   }
+}
+
+/** The same read with nobody waiting on it (the new-device notice's check): it
+ *  refreshes a list that is on screen and reports nothing when it fails, by
+ *  rejecting for its caller to log. */
+export async function readDevices(): Promise<Device[]> {
+  const n = ++reads
+  const list = await fetchDevices()
+  if (n === reads && accountState.mode === 'sessions') {
+    accountState.error = null
+    accountState.errorCode = null
+    showDevices(list)
+  }
+  return list.devices
+}
+
+/**
+ * What `POST /devices/enrollment` came to (CANT-430). `token` and `link` are two
+ * credentials for this account: they are handed to the caller and kept nowhere
+ * here, and nothing here logs, so no failure below carries a body or a decode
+ * error (the decoder's error quotes a malformed token).
+ */
+export type MintAnswer =
+  | { kind: 'made'; token: string; link: string; lifeMs: number }
+  | { kind: 'not-offered' }
+  | { kind: 'limited'; retryAfterSec: number }
+  /** `status` is null when no usable answer came back. */
+  | { kind: 'failed'; status: number | null }
+
+/** One mint, for a person's press: a success replaces any unused token, so it is
+ *  never sent to find out whether the route exists (`canAddDevice` says that). */
+export async function mintDeviceToken(): Promise<MintAnswer> {
+  let res: AuthedResponse
+  try {
+    res = await authedRequest('/devices/enrollment', { method: 'POST', timeoutMs: 15_000 })
+  } catch (e) {
+    return { kind: 'failed', status: e instanceof AuthedUnauthorized ? 401 : null }
+  }
+  // Switched off since the list was read (405), or a hop with no such path.
+  if (res.status === 404 || res.status === 405) {
+    accountState.canAddDevice = false
+    void loadDevices()
+    return { kind: 'not-offered' }
+  }
+  try {
+    if (res.status === 200) {
+      const made = decodeDeviceEnrollmentResponse(JSON.parse(res.body))
+      res.answered()
+      // Time left is the server's expiry read on the server's clock, so a
+      // browser whose clock is wrong counts down the same ten minutes.
+      const serverNow = (res.date ? Date.parse(res.date) : NaN) || Date.now()
+      return { kind: 'made', token: made.enrollmentToken, link: made.link, lifeMs: Date.parse(made.enrollmentExpiresAt) - serverNow }
+    }
+    if (res.status === 429) {
+      const wait = decodeServerError(JSON.parse(res.body)).retryAfterSec
+      if (wait !== undefined) {
+        res.answered()
+        return { kind: 'limited', retryAfterSec: wait }
+      }
+    }
+  } catch {
+    return { kind: 'failed', status: res.status === 200 ? null : res.status }
+  }
+  return { kind: 'failed', status: res.status }
 }
 
 /**
@@ -565,6 +666,7 @@ export async function revokeDevice(id: string): Promise<boolean> {
     return false
   }
   res.answered()
+  clearDeviceNotice()
   beginReenroll()
   return true
 }

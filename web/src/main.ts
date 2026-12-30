@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import App from './App.vue'
-import { credentialStore, onEnrolled, reportDevice } from './account'
+import { credentialStore, onEnrolled, readDevices, reportDevice } from './account'
+import { checkForNewDevices, clearDeviceNotice, createReadyEdge } from './device-notice'
 import { describeBrowser } from './devices'
 import { restartAfterEnrollment } from './enrolled'
 import { endSession, liveTransport, openAccount, setTheme, startSession, state } from './store'
@@ -38,6 +39,19 @@ const journal: Promise<Journal | undefined> = IdbJournal.open().catch((e: unknow
   return undefined
 })
 
+// THE NEW-DEVICE NOTICE (CANT-430): the list is read at launch and on each
+// reconnect (both a session becoming ready) and on foreground. Silent when it
+// fails; the next of those asks again.
+const checkDevices = () =>
+  void checkForNewDevices({
+    held: async () => (await credentialStore()).read(),
+    read: readDevices,
+  }).catch((e: unknown) => console.warn('catenary: could not check for new devices', e))
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkDevices()
+})
+let unwatchReady = () => {}
+
 const start = async () => {
   const store = await credentialStore()
   const started = await startSession({ baseUrl: location.origin, store, journal: await journal })
@@ -46,6 +60,13 @@ const start = async () => {
   // and forget: nobody asked for it, so a failure is a console line and never
   // a screen (the row stays a dash), and it never delays or fails the start.
   if (started) {
+    const transport = liveTransport()
+    if (transport) {
+      const onStatus = createReadyEdge(checkDevices)
+      unwatchReady()
+      unwatchReady = transport.subscribe(onStatus)
+      onStatus(transport.status())
+    }
     void store
       .read()
       .then((held) =>
@@ -67,6 +88,7 @@ const start = async () => {
 // would skip everything below it that this account can see and that one
 // could not. One bootstrap is the price; a wipe never touches the credential.
 onEnrolled(() => {
+  clearDeviceNotice()
   void restartAfterEnrollment({ endSession, journal: () => journal, start })
 })
 
