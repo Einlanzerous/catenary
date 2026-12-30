@@ -27,6 +27,7 @@ interface WireRecord { first_unread_seq?: number; head_seq: number }
 interface Step {
   at: number
   open?: true
+  open_other?: true
   leave?: true
   shown?: boolean
   front?: boolean
@@ -52,6 +53,8 @@ const table = JSON.parse(
 ) as { cases: Case[] }
 
 const CONVERSATION = 'c'
+/** `open_other`'s: no record, and nothing held. */
+const OTHER_CONVERSATION = 'd'
 
 const record = (r: WireRecord): ReadRecord => ({ firstUnreadSeq: r.first_unread_seq, headSeq: r.head_seq })
 
@@ -70,14 +73,20 @@ function run(c: Case) {
   const status = (): LinkState => ({ ready: link.ready, caughtUp: !link.pending, tokenRefused: link.refused })
 
   const marks: ReadMarks = new ReadMarks({
-    held: () => ({ record: held, messages: [...messages.values()], me: 'me' }),
+    held: (id) =>
+      id === CONVERSATION
+        ? { record: held, messages: [...messages.values()], me: 'me' }
+        : { record: undefined, messages: [], me: 'me' },
     link: status,
     catchUp: () => {
       if (link.refused) return
       link.pending = true
       marks.linkChanged()
     },
-    send: (_, upToSeq) => sent.push(upToSeq),
+    send: (id, upToSeq) => {
+      assert.equal(id, CONVERSATION)
+      sent.push(upToSeq)
+    },
     now: () => clock,
     setTimeout: (fn, ms) => {
       timers.set(++nextTimer, { due: clock + ms, fn })
@@ -110,6 +119,10 @@ function run(c: Case) {
       case 'open':
         marks.setShown(true)
         marks.open(CONVERSATION)
+        break
+      case 'open_other':
+        marks.setShown(true)
+        marks.open(OTHER_CONVERSATION)
         break
       case 'leave':
         marks.leave()
@@ -176,11 +189,10 @@ for (const c of table.cases) test(`read-mark: ${c.name}`, () => run(c))
 
 /* ── what no row of the table covers ───────────────────────────────────── */
 
-/** A settled visit, a catch-up it did not ask for, and a page inside it that
- *  fills a hole and so advances the mark. */
-function advancedByAPage(sessionLost: boolean): Case {
+/** A settled visit, a catch-up it did not ask for, a page inside it that fills
+ *  a hole and so advances the mark, and the session lost before it completes. */
+function advancedByAPage(): Case {
   const record = { first_unread_seq: 8, head_seq: 12 }
-  const lost: Step[] = sessionLost ? [{ at: 4000, ready: false }, { at: 4000, ready: true }] : []
   return {
     name: 'advanced by a page',
     given: { ready: true, ...record, messages: [8, 9, 11, 12].map((seq) => ({ seq, by: 'ann' })) },
@@ -190,50 +202,15 @@ function advancedByAPage(sessionLost: boolean): Case {
       { at: 100, visible: [11, 12] },
       { at: 4000, catching_up: true },
       { at: 4000, page: { ...record, messages: [{ seq: 10, by: 'ann' }] } },
-      ...lost,
+      { at: 4000, ready: false },
+      { at: 4000, ready: true },
       { at: 4000, caught_up: true },
-      { at: 10000, expect: { badge: 0, rule: { before: 8, count: sessionLost ? 5 : 4 }, sent: sessionLost ? [9, 12, 12] : [9, 12] } },
+      { at: 10000, expect: { badge: 0, rule: { before: 8, count: 5 }, sent: [9, 12, 12] } },
     ],
   }
 }
 
-test('a mark a page of one catch-up advanced, already sent, is not sent again', () => run(advancedByAPage(false)))
-test('unless the session it went on was lost', () => run(advancedByAPage(true)))
-
-test('no read for any conversation while the open visit is not settled', () => {
-  let clock = 0
-  let caughtUp = true
-  let due: (() => void) | null = null
-  const sent: string[] = []
-  const marks = new ReadMarks({
-    held: () => ({ record: { firstUnreadSeq: 1, headSeq: 1 }, messages: [{ seq: 1, authorId: 'ann' }], me: 'me' }),
-    link: () => ({ ready: true, caughtUp, tokenRefused: false }),
-    catchUp: () => (caughtUp = false),
-    send: (id) => sent.push(id),
-    now: () => clock,
-    setTimeout: (fn) => (due = fn),
-    clearTimeout: () => {},
-    changed: () => {},
-  })
-  const complete = () => {
-    caughtUp = true
-    marks.linkChanged()
-  }
-  marks.linkChanged()
-  marks.setShown(true)
-  marks.setFront(true)
-  marks.open('a')
-  marks.setVisible('a', [1])
-  clock = 1000
-  due!() // seen while settling: recorded, not sent
-  marks.setFront(false)
-  marks.open('b') // not in front: it asks for nothing and stays unsettled
-  complete()
-  assert.deepEqual(sent, [], "a's mark waits for the open visit")
-  marks.setFront(true)
-  complete()
-  assert.deepEqual(sent, ['a'])
-})
+test('a mark a page of one catch-up advanced is sent again if the session it went on was lost', () => run(advancedByAPage()))
 
 /* ── the store's half ──────────────────────────────────────────────────── */
 
