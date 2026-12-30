@@ -7,6 +7,15 @@
  * the journal's five (CANT-169, idb-journal.ts). CANT-36's outbox lives in its
  * own database, so the two never bump one version.
  *
+ * A CONNECTION IS NOT FOR LIFE (CANT-408). It is closed under a running tab by
+ * another tab's `versionchange` (so that tab can upgrade) or by the browser
+ * (`close`, e.g. site data cleared). `CatenaryConnection` is what the stores
+ * hold: `db()` hands out a live handle and reopens a dead one. A reopen that
+ * meets a NEWER stored schema (VersionError) is the one case it does not
+ * paper over: this tab's code is older than the data, so it throws
+ * `ReloadNeeded` and keeps throwing it, rather than write through the old
+ * schema.
+ *
  * AN UPGRADE IS A STEP APPENDED TO `UPGRADES`, never an edit to one already
  * shipped: the database's version is the list's length, and `onupgradeneeded`
  * runs exactly the steps between the stored version and that one, in order,
@@ -55,8 +64,29 @@ export interface OpenCatenaryDbOptions {
   steps?: readonly UpgradeStep[]
 }
 
+/** The stored schema is newer than this tab's code (another tab upgraded it),
+ *  or the connection was closed for one. Only a reload helps. */
+export class ReloadNeeded extends Error {
+  constructor() {
+    super('catenary db: the database was upgraded by a newer version of the app; reload this tab')
+    this.name = 'ReloadNeeded'
+  }
+}
+
+/** A use of a connection its owner closed. */
+export class ConnectionClosed extends Error {
+  constructor() {
+    super('catenary db: the connection is closed')
+    this.name = 'ConnectionClosed'
+  }
+}
+
 /** Opens `catenary` at `steps.length`, running each missing step once. */
 export function openCatenaryDb(opts: OpenCatenaryDbOptions = {}): Promise<IDBDatabase> {
+  return openWith(opts, () => {})
+}
+
+function openWith(opts: OpenCatenaryDbOptions, onDead: (newVersion: number | null) => void): Promise<IDBDatabase> {
   const factory = opts.factory ?? globalThis.indexedDB
   const steps = opts.steps ?? UPGRADES
   return new Promise((resolve, reject) => {
@@ -72,9 +102,13 @@ export function openCatenaryDb(opts: OpenCatenaryDbOptions = {}): Promise<IDBDat
     }
     req.onsuccess = () => {
       const db = req.result
-      // ANOTHER TAB IS UPGRADING: step aside rather than block it. The next
-      // open here gets the new version.
-      db.onversionchange = () => db.close()
+      // ANOTHER TAB IS UPGRADING: step aside rather than block it.
+      db.onversionchange = (ev) => {
+        db.close()
+        onDead(ev.newVersion)
+      }
+      // The browser closed it (the forced flag): no versionchange came first.
+      db.onclose = () => onDead(null)
       resolve(db)
     }
     req.onerror = () => reject(req.error ?? new Error('catenary db: open failed'))
@@ -83,4 +117,81 @@ export function openCatenaryDb(opts: OpenCatenaryDbOptions = {}): Promise<IDBDat
       // onversionchange closes it, and this request then proceeds.
     }
   })
+}
+
+/**
+ * What a store holds instead of an `IDBDatabase`. `db()` resolves a live
+ * handle: the current one, or, once it has died, ONE reopen shared by every
+ * caller waiting. A write in flight when the connection died is not rescued
+ * here: its transaction aborts and its own promise rejects.
+ */
+export class CatenaryConnection {
+  private current: IDBDatabase | null
+  private reopening: Promise<IDBDatabase> | null = null
+  private reload = false
+  private closed = false
+
+  private constructor(private readonly opts: OpenCatenaryDbOptions, first: IDBDatabase) {
+    this.current = first
+  }
+
+  static async open(opts: OpenCatenaryDbOptions = {}): Promise<CatenaryConnection> {
+    let conn: CatenaryConnection | null = null
+    let died: number | null | undefined
+    const first = await openWith(opts, (v) => (conn ? conn.died(first, v) : (died = v)))
+    conn = new CatenaryConnection(opts, first)
+    if (died !== undefined) conn.died(first, died)
+    return conn
+  }
+
+  private died(db: IDBDatabase, newVersion: number | null): void {
+    if (this.current !== db) return
+    this.current = null
+    // A schema newer than ours: reopening at ours can only fail, and a tab
+    // running old code must not write through it afterward.
+    if (newVersion !== null && newVersion > (this.opts.steps ?? UPGRADES).length) this.reload = true
+  }
+
+  /** A live handle, reopening a dead one. Rejects `ReloadNeeded` for ever once
+   *  the stored schema is newer than this tab's, and `ConnectionClosed` after
+   *  `close()`. */
+  db(): Promise<IDBDatabase> {
+    if (this.closed) return Promise.reject(new ConnectionClosed())
+    if (this.reload) return Promise.reject(new ReloadNeeded())
+    if (this.current) return Promise.resolve(this.current)
+    if (!this.reopening) {
+      const attempt = openWith(this.opts, (v) => this.died(db, v))
+      let db: IDBDatabase
+      this.reopening = attempt
+        .then(
+          (opened) => {
+            db = opened
+            if (this.closed) {
+              opened.close()
+              throw new ConnectionClosed()
+            }
+            this.current = opened
+            return opened
+          },
+          (e: unknown) => {
+            if ((e as { name?: string } | null)?.name === 'VersionError') {
+              this.reload = true
+              throw new ReloadNeeded()
+            }
+            throw e
+          },
+        )
+        .finally(() => {
+          this.reopening = null
+        })
+    }
+    return this.reopening
+  }
+
+  /** Closes the connection for good. */
+  close(): void {
+    this.closed = true
+    this.current?.close()
+    this.current = null
+  }
 }
