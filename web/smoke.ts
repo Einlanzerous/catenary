@@ -39,6 +39,11 @@ import {
   liveTransport,
   messageById,
   newCount,
+  railBadge,
+  reportVisible,
+  setThreadFront,
+  setThreadShown,
+  threadRule,
   outboxMessages,
   outboxReady,
   roomsPendingIn,
@@ -332,12 +337,45 @@ async function main() {
   const searchRoot = search.match(/<div class="app[^"]*"/)?.[0] ?? ''
   check('the search view is not behind an open rail (phone width)', searchRoot !== '' && !searchRoot.includes('rail-open'), searchRoot)
 
-  // 4. Selecting a conversation clears its badge but keeps its unread rule.
-  const bergen = state.conversations.find((c) => c.id === BERGEN)!
-  check('unread before opening', unreadCount(bergen) > 0, `${unreadCount(bergen)}`)
-  select(BERGEN)
-  check('reading clears the badge', unreadCount(bergen) === 0)
-  check('but keeps the rule', newCount(bergen) > 0, `${newCount(bergen)} NEW`)
+  // 4. Read positions, over the real transport (CANT-454). The screen seam is
+  // driven by hand, since this run has no DOM; every frame and the record that
+  // comes back are the live server's.
+  {
+    const bergen = () => state.conversations.find((c) => c.id === BERGEN)!
+    const held = state.messages.filter((m) => m.conversationId === BERGEN).map((m) => m.seq)
+    const newest = Math.max(...held)
+    const unread = newCount(bergen())
+    const reads: number[] = []
+    const real = liveTransport()!
+    const realRead = real.read.bind(real)
+    real.read = (f) => {
+      if (f.conversationId === BERGEN) reads.push(f.upToSeq)
+      realRead(f)
+    }
+    check('unread before opening', unread > 0 && unreadCount(bergen()) === unread, `${unread}`)
+    select(BERGEN)
+    check('opening alone marks nothing', unreadCount(bergen()) === unread)
+    // Rendered and scrolled into view, in a window that is not in front.
+    setThreadShown(true)
+    reportVisible(BERGEN, held)
+    await new Promise((r) => setTimeout(r, 1500))
+    check('not in front: no read frame, and the badge stands',
+      reads.length === 0 && unreadCount(bergen()) === unread && bergen().firstUnreadSeq !== undefined, `${reads}`)
+    check('the open row carries no badge while its thread is displayed', railBadge(bergen()) === 0)
+
+    setThreadFront(true)
+    await until('a read frame, once in front, caught up and seen', () => reads.length > 0)
+    check('it reports the newest held seq', reads[0] === newest, `${reads[0]} of ${newest}`)
+    check('the badge clears at once', unreadCount(bergen()) === 0)
+    check('the "N NEW" rule is held', threadRule.value?.count === unread, `${threadRule.value?.count}`)
+    await until('the server to serve the conversation as read', () => bergen().firstUnreadSeq === undefined)
+    check('and the rule stands after the record has moved', threadRule.value?.count === unread)
+    check('one frame, not one per message', reads.length === 1, `${reads}`)
+
+    setThreadFront(false)
+    setThreadShown(false)
+    real.read = realRead
+  }
 
   // 5. A send reaches SENT on an ack, and never DELIVERED — on the RENDERED row.
   //

@@ -24,7 +24,16 @@
 import { readFileSync } from 'node:fs'
 import { codecs, type Conversation, type SyncResponse } from '@/wire/generated'
 import type { DeliveryState, Message } from '@/client-types'
-import { newCount, select, state, unreadCount } from '@/store'
+import {
+  newCount,
+  reportVisible,
+  select,
+  setThreadFront,
+  setThreadShown,
+  state,
+  threadRule,
+  unreadCount,
+} from '@/store'
 
 const path = process.argv[2]
 if (!path) {
@@ -94,7 +103,6 @@ state.messages = page.messages.map(
     readBy: m.readBy,
   }),
 )
-state.read.clear()
 
 const conversation = state.conversations[0]
 
@@ -109,12 +117,18 @@ check(
   state.messages.filter((m) => m.seq >= conversation.firstUnreadSeq! && m.authorId === me).length === 2,
 )
 
-// The badge and the divider are the same number until the thread is opened,
-// and opening clears the badge without moving the rule.
+// The badge and the divider are the same number until the thread has been seen:
+// opening marks nothing, a second on screen and in front clears the badge, and
+// the rule stays where it was (CANT-454). No session here, so nothing is sent.
 check('the badge matches the divider', unreadCount(conversation) === newCount(conversation))
 select(conversation.id)
-check('opening clears the badge', unreadCount(conversation) === 0)
-check('the "N NEW" rule stays put for the visit', newCount(conversation) === 3)
+check('opening alone marks nothing', unreadCount(conversation) === 3)
+setThreadShown(true)
+setThreadFront(true)
+reportVisible(conversation.id, state.messages.map((m) => m.seq))
+await new Promise((r) => setTimeout(r, 1100))
+check('seeing it clears the badge', unreadCount(conversation) === 0, `got ${unreadCount(conversation)}`)
+check('the "N NEW" rule stays put for the visit', threadRule.value?.count === 3, `got ${threadRule.value?.count}`)
 
 // READ 6/7 — the fraction the room renders, against a real count of receipts:
 // five members marked read, plus the author, out of seven.

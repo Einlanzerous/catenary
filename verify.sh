@@ -555,6 +555,13 @@ if command -v dart >/dev/null; then
 else
   printf '   \033[33mSKIP\033[0m dart not on PATH — the Dart read-mark mutation proof.\n'
 fi
+
+# CANT-454: the read-mark table (schema/vectors/read-mark.json) is the only
+# definition of what a client marks read. Two edits to the web's rule, the dwell
+# and the cut-back over a hole, must each turn its own test red.
+step "CANT-454 · a deliberate edit to the web's read-mark rule fails its test"
+_mut_check web/src/readmark.ts 's/DWELL_MS = 1000/DWELL_MS = 0/' "a mutated web dwell fails npm run test:readmark" web 'npm run --silent test:readmark'
+_mut_check web/src/readmark.ts 's/return Math\.min(seen, end)/return seen/' "a mark over a hole fails npm run test:readmark" web 'npm run --silent test:readmark'
 trap - EXIT INT TERM
 
 # `smoke` chains CANT-161's `npm run outbox` (node:test): the criteria as

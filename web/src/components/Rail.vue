@@ -17,7 +17,9 @@ const me = computed(() => user(state.me))
 /** Each rail control opens a main-pane view, and below 900px the rail has to
  *  step aside for it even when that view is already the current one — a
  *  watcher on `state.view` sees no change then, so the click says so itself.
- *  DEVICES first (CANT-281); search and + NEW had the same hole (CANT-282). */
+ *  DEVICES first (CANT-281); search and + NEW had the same hole (CANT-282).
+ *  So had a tap on the conversation already open (CANT-454): no change of
+ *  `activeId` to watch, and its row now carries the unread count there. */
 const emit = defineEmits<{ reveal: [] }>()
 function reveal(open: () => void) {
   open()
@@ -55,6 +57,7 @@ function reveal(open: () => void) {
         v-for="c in rooms"
         :key="c.id"
         :conversation="c"
+        @click="emit('reveal')"
       />
 
       <div class="section spaced">
@@ -65,6 +68,7 @@ function reveal(open: () => void) {
         v-for="c in directs"
         :key="c.id"
         :conversation="c"
+        @click="emit('reveal')"
       />
     </div>
 
