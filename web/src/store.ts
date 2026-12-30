@@ -1319,6 +1319,18 @@ export function closeAccount() {
   state.view = 'thread'
 }
 
+/** Where "BACK TO" goes from a message just jumped to: the last message of its
+ *  conversation. Null when that is the message itself. */
+export function returnTargetFor(messageId: string) {
+  const from = messageById(messageId)
+  if (!from) return null
+  const last = state.messages
+    .filter((m) => m.conversationId === from.conversationId)
+    .sort((a, b) => a.seq - b.seq)
+    .at(-1)
+  return last && last.id !== messageId ? last : null
+}
+
 /** Jump to a message from search or a reply stub, and play the arrival wash. */
 export function jumpTo(messageId: string, seekMs?: number) {
   const m = messageById(messageId)

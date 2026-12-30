@@ -4,7 +4,7 @@ import { isOutboxMessage, type ImageAttachment, type RenderedMessage } from '@/c
 import type { LinkAttachment } from '@/wire/generated'
 import { clock } from '@/lib/format'
 import { detectLink } from '@/linkpreview'
-import { discard, isMine, jumpTo, replyTo, retry, state, user, voiceOf } from '@/store'
+import { discard, isMine, jumpTo, replyTo, retry, returnTargetFor, state, user, voiceOf } from '@/store'
 import Avatar from './Avatar.vue'
 import ImageAttachmentView from './ImageAttachment.vue'
 import LinkCard from './LinkCard.vue'
@@ -16,6 +16,9 @@ const props = defineProps<{
   message: RenderedMessage
   previous?: RenderedMessage
   memberCount: number
+  /** BACK TO is drawn above the composer just now, beside the new-message
+   *  pill (CANT-474, NEW-02), so the head does not draw it a second time. */
+  returnFloats?: boolean
 }>()
 
 const mine = computed(() => isMine(props.message))
@@ -61,14 +64,9 @@ const pending = computed(() => isOutboxMessage(props.message))
 const arrived = computed(() => state.arrivedAt === props.message.id)
 
 /** Jumping backward in a long thread should never cost you your place. */
-const returnTo = computed(() => {
-  if (!arrived.value) return null
-  const last = state.messages
-    .filter((m) => m.conversationId === props.message.conversationId)
-    .sort((a, b) => a.seq - b.seq)
-    .at(-1)
-  return last && last.id !== props.message.id ? last : null
-})
+const returnTo = computed(() =>
+  arrived.value && !props.returnFloats ? returnTargetFor(props.message.id) : null,
+)
 </script>
 
 <template>

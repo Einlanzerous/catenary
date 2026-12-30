@@ -92,6 +92,13 @@ export function followsArrival(atBottom: boolean, arrived: readonly { authorId: 
   return atBottom || arrived.some((m) => m.authorId === me)
 }
 
+/** The "↓ N NEW" pill (CANT-474): the messages from others past `reached`, the
+ *  furthest seq this visit has had on screen, in seq order. A view of the
+ *  scroll position only: it has no part in any mark. */
+export function notReached<M extends ReadMessage>(messages: readonly M[], me: string, reached: number): M[] {
+  return messages.filter((m) => m.authorId !== me && m.seq > reached).sort((a, b) => a.seq - b.seq)
+}
+
 interface Visit {
   id: string
   settled: boolean
