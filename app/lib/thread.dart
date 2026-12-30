@@ -16,6 +16,7 @@
 // must not make. Over an `http` address its last word is CLEARTEXT.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -297,13 +298,20 @@ void _messagesUnder(RenderObject o, double dy, void Function(_RenderMeasured mes
   });
 }
 
+/// A message the list has laid out: where its lower and upper edges stand,
+/// measured up from the bottom of the log. The first of a run reaches up to
+/// the run's header.
+typedef _Laid = ({String id, String anchor, double bottom, double top});
+
 // Only your own `client_id`s: two senders' could collide, and a key may not.
 String _keyOf(ThreadMessage m) => m.mine ? m.clientId ?? m.id : m.id;
 
 /// The thread's messages. THE LIST HOLDS ITS PLACE: at the bottom it follows
 /// whatever arrives, and so it does for a message of your own; scrolled up,
 /// what is on screen stays where it is. It reports whether its route is shown
-/// and which messages are on screen, for the read marks.
+/// and which messages are on screen, for the read marks, and floats "↓ N NEW"
+/// while something of somebody else's is below the screen (M-NEW-01). The pill
+/// is a view of the scroll position alone and has no part in any mark.
 class _ThreadLog extends StatefulWidget {
   const _ThreadLog({
     required this.conversation,
@@ -334,9 +342,27 @@ class _ThreadLogState extends State<_ThreadLog> {
   /// Go to the bottom at the next layout.
   var _follow = false;
 
+  /// The newest server seq this visit has had on screen, or passed above it.
+  /// The thread opens at the bottom, so everything held by then.
+  late int _reached = _newest(widget.conversation);
+
+  /// The messages of other people past [_reached]: how many, and the first.
+  final _below = ValueNotifier<({int count, String first})?>(null);
+
+  /// The message the pill is taking the reader to, until it is laid out.
+  String? _goTo;
+
   /// Where messages' lower edges stood at the last layout, measured up from
   /// the bottom of the log, the best to hold first.
   List<(String, double)> _anchors = const [];
+
+  /// This frame's layout is the first over newer messages. Only then may what
+  /// was on screen be looked for further back: a scroll that leaves it behind
+  /// is the reader's own.
+  var _grew = false;
+
+  /// How far this layout has gone looking for them.
+  var _stepped = 0.0;
 
   @override
   void initState() {
@@ -358,13 +384,15 @@ class _ThreadLogState extends State<_ThreadLog> {
   @override
   void didUpdateWidget(_ThreadLog old) {
     super.didUpdateWidget(old);
+    if (old.conversation.id != widget.conversation.id) {
+      _reached = _newest(widget.conversation);
+      _below.value = null;
+      _goTo = null;
+    }
     final before = old.conversation.messages;
     final after = widget.conversation.messages;
     final held = {for (final m in before) _keyOf(m)};
-    var newest = 0;
-    for (var i = 0; i < before.length - old.conversation.unacked; i++) {
-      if (before[i].seq > newest) newest = before[i].seq;
-    }
+    final newest = _newest(old.conversation);
     // Your own send, not your older messages arriving from a sync.
     final sent = after.any((m) => m.mine && m.seq > newest && !held.contains(_keyOf(m)));
     final position = _scroll.hasClients ? _scroll.position : null;
@@ -373,50 +401,110 @@ class _ThreadLogState extends State<_ThreadLog> {
       // For this frame's layout and no later one.
       WidgetsBinding.instance.addPostFrameCallback((_) => _follow = false);
     }
+    if (_newest(widget.conversation) > newest) {
+      _grew = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _grew = false);
+    }
     _report();
   }
 
   @override
   void dispose() {
+    _below.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   /// After this frame: whether the route is shown, and what is on screen.
   void _report() {
-    if (_reporting || (widget.onShown == null && widget.onVisible == null)) return;
+    if (_reporting) return;
     _reporting = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _reporting = false;
       if (!mounted) return;
       widget.onShown?.call(_shown);
-      final seen = _onScreen();
-      if (seen != null) widget.onVisible?.call(seen);
+      final at = _onScreen();
+      if (at != null) {
+        widget.onVisible?.call(at.seen);
+        _countBelow(at.passed);
+      }
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Set<String>? _onScreen() {
+  /// Of the messages laid out: those whose bottom edge is in the viewport,
+  /// and those whose bottom edge is in it or above it.
+  ({Set<String> seen, Set<String> passed})? _onScreen() {
     final box = _list.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
     final seen = <String>{};
+    final passed = <String>{};
     void visit(RenderObject o) {
       if (o is _RenderMeasured && o.messageId != null && o.hasSize) {
         final bottom = o.localToGlobal(Offset(0, o.size.height), ancestor: box).dy;
         // A pixel of grace for fractional layout.
-        if (bottom > 0 && bottom <= box.size.height + 1) seen.add(o.messageId!);
+        if (bottom <= box.size.height + 1) {
+          passed.add(o.messageId!);
+          if (bottom > 0) seen.add(o.messageId!);
+        }
         return;
       }
       o.visitChildren(visit);
     }
 
     box.visitChildren(visit);
-    return seen;
+    return (seen: seen, passed: passed);
   }
 
-  /// The messages the list has laid out, newest first, with the distance of
-  /// each one's lower edge from the bottom of the log.
-  List<(String, double)> _laidOut() {
+  static Iterable<ThreadMessage> _log(ConversationView c) => c.messages.take(c.messages.length - c.unacked);
+
+  static int _newest(ConversationView c) => _log(c).fold(0, (n, m) => math.max(n, m.seq));
+
+  /// Taken after a layout, so an arrival that is about to be followed never
+  /// draws the pill for a frame.
+  void _countBelow(Set<String> passed) {
+    for (final m in _log(widget.conversation)) {
+      if (m.seq > _reached && passed.contains(m.id)) _reached = m.seq;
+    }
+    var count = 0;
+    String? first;
+    for (final m in _log(widget.conversation)) {
+      if (m.mine || m.seq <= _reached) continue;
+      count++;
+      first ??= m.id;
+    }
+    _below.value = first == null ? null : (count: count, first: first);
+  }
+
+  /// The first message not yet reached, at the top of the screen, with no
+  /// motion.
+  void _goToFirstNew(String id) {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    _goTo = id;
+    _anchors = const [];
+    final step = _toTarget(_laidOut(), position.pixels, position.viewportDimension);
+    if (step == 0) {
+      _goTo = null;
+    } else {
+      position.jumpTo(position.pixels + step);
+    }
+  }
+
+  /// How far to move for [_goTo] to start at the top of the screen. The list
+  /// lays out only what is near, so a far one is approached a screen at a
+  /// time, each step inside the same frame's layout.
+  double _toTarget(List<_Laid> laid, double pixels, double viewport) {
+    for (final m in laid) {
+      if (m.id != _goTo) continue;
+      _goTo = null;
+      return math.max(0.0, m.top - viewport) - pixels;
+    }
+    return math.max(0.0, pixels - viewport) - pixels;
+  }
+
+  /// The messages the list has laid out, newest first.
+  List<_Laid> _laidOut() {
     RenderSliverMultiBoxAdaptor? sliver;
     void find(RenderObject o) {
       if (o is RenderSliverMultiBoxAdaptor) {
@@ -427,7 +515,7 @@ class _ThreadLogState extends State<_ThreadLog> {
     }
 
     _list.currentContext?.findRenderObject()?.visitChildren(find);
-    final found = <(String, double)>[];
+    final found = <_Laid>[];
     for (var child = sliver?.firstChild; child != null; child = sliver!.childAfter(child)) {
       final offset = (child.parentData! as SliverMultiBoxAdaptorParentData).layoutOffset;
       _RenderMeasured? row;
@@ -441,37 +529,67 @@ class _ThreadLogState extends State<_ThreadLog> {
 
       findRow(child);
       if (row == null || offset == null) continue;
-      final ends = <(String, double)>[];
+      final run = <_Laid>[];
       // The list is reversed: a row's offset is its lower edge.
-      _messagesUnder(row!, 0, (m, bottom) => ends.add((m.anchor!, offset + row!.height - bottom)));
-      found.addAll(ends.reversed);
+      final top = offset + row!.height;
+      _messagesUnder(row!, 0, (m, bottom) {
+        run.add((
+          id: m.messageId!,
+          anchor: m.anchor!,
+          bottom: top - bottom,
+          top: run.isEmpty ? top : top - bottom + m.height,
+        ));
+      });
+      found.addAll(run.reversed);
     }
     return found;
   }
 
   /// Called after each layout of the list: how far the position must move for
   /// what is on screen to stay where it was.
-  double _correction(double pixels, double viewport) {
+  double _correction(double pixels, double viewport, double max) {
     _report();
     if (_follow) {
       _anchors = const [];
       if (pixels != 0) return -pixels;
     }
-    final ends = _laidOut();
+    final laid = _laidOut();
+    if (_goTo != null) {
+      final step = _toTarget(laid, pixels, viewport);
+      if (step.abs() > 0.5) return step;
+      _goTo = null;
+    }
+    final ends = [for (final m in laid) (m.anchor, m.bottom)];
     // A pass with nothing to measure says nothing about where things stood.
     if (ends.isEmpty) return 0;
     if (pixels > _atBottom) {
       final now = Map.fromEntries([for (final (key, at) in ends) MapEntry(key, at)]);
+      var near = false;
       for (final (key, was) in _anchors) {
         final at = now[key];
         if (at == null) continue;
-        if ((at - was).abs() > 0.5) {
+        near = true;
+        // Less what was already moved to bring it into reach.
+        final shift = at - was - _stepped;
+        _stepped = 0;
+        if (shift.abs() > 0.5) {
           _anchors = [(key, at)];
-          return at - was;
+          return shift;
         }
         break;
       }
+      // So much arrived at once that nothing that was here is still laid out:
+      // look a screen further back, within this same layout.
+      if (!near && _grew && _anchors.isNotEmpty) {
+        final held = {for (final m in widget.conversation.messages) _keyOf(m)};
+        final step = math.min(viewport, max - pixels);
+        if (step > 0.5 && _anchors.any((a) => held.contains(a.$1))) {
+          _stepped += step;
+          return step;
+        }
+      }
     }
+    _stepped = 0;
     // The topmost of those on screen is held first: nothing that arrives below
     // moves what is between it and the reader.
     final top = pixels + viewport;
@@ -523,7 +641,7 @@ class _ThreadLogState extends State<_ThreadLog> {
     // The newest message is what a thread is opened for, so the list grows
     // from the bottom; a thread shorter than the screen still starts at the
     // top, under its header.
-    return Align(
+    final list = Align(
       alignment: Alignment.topCenter,
       child: ListView.builder(
         key: _list,
@@ -542,6 +660,73 @@ class _ThreadLogState extends State<_ThreadLog> {
             ),
           );
         },
+      ),
+    );
+
+    // The pill lies over the list, so nothing moves when it comes or goes.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        list,
+        ValueListenableBuilder(
+          valueListenable: _below,
+          builder: (_, below, _) => below == null
+              ? const SizedBox.shrink()
+              : Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _NewPill(count: below.count, onTap: () => _goToFirstNew(below.first)),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// M-NEW-01's "↓ 3 NEW": 44 tall, above the composer.
+class _NewPill extends StatelessWidget {
+  const _NewPill({required this.count, required this.onTap});
+
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CatenaryTokens.of(context);
+    return Semantics(
+      key: const ValueKey('thread-new-pill'),
+      container: true,
+      button: true,
+      label: '$count new ${count == 1 ? 'message' : 'messages'} below, go to the first',
+      child: Material(
+        color: t.accentWire,
+        child: InkWell(
+          // No ripple: nothing in the thread moves for this.
+          splashFactory: NoSplash.splashFactory,
+          onTap: onTap,
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Center(
+              widthFactor: 1,
+              child: ExcludeSemantics(
+                child: Text(
+                  '↓ $count NEW',
+                  style: TextStyle(
+                    fontFamily: fontMono,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 1,
+                    color: t.onAccent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -573,7 +758,7 @@ class _HoldingPosition extends ScrollPositionWithSingleContext {
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
-    final correction = log._correction(pixels, viewportDimension);
+    final correction = log._correction(pixels, viewportDimension, maxScrollExtent);
     if (correction != 0) {
       super.correctBy(correction);
       return false;

@@ -19,7 +19,7 @@ import {
   type ReadMessage,
   type ReadRecord,
 } from '@/readmark'
-import { railBadge, select, setThreadShown, state, unreadCount } from '@/store'
+import { jumpTo, railBadge, select, setThreadShown, state, unreadCount } from '@/store'
 import type { Conversation } from '@/wire/generated'
 import type { Message } from '@/client-types'
 
@@ -279,4 +279,16 @@ test('the pill counts the messages from others past the furthest one reached, in
   assert.deepEqual(notReached(log, ME, 1).map((m) => m.seq), [3, 5], 'your own are not counted')
   assert.deepEqual(notReached(log, ME, 3).map((m) => m.seq), [5], 'it goes down as they are reached')
   assert.deepEqual(notReached(log, ME, 5), [], 'and is gone at the bottom')
+})
+
+test('each jump asks the thread to scroll, the same message again included (CANT-481)', () => {
+  state.me = ME
+  state.conversations = [conversation(ROOM), conversation(OTHER)]
+  state.messages = [message(1), message(2)]
+  select(OTHER)
+  jumpTo('m1')
+  assert.deepEqual([state.activeId, state.view, state.landing], [ROOM, 'thread', 'm1'])
+  state.landing = null // the thread takes it
+  jumpTo('m1')
+  assert.equal(state.landing, 'm1')
 })
