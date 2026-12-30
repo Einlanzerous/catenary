@@ -18,9 +18,10 @@
 // ticket is read line by line: `ensure` mints a fresh enrollment token for ANY
 // person the service already holds, and an enrollment token redeems into a
 // device enrolled as them — every conversation they are in, every message in it.
-// Re-invite is the only way anybody ever gets a second device, so the surface
-// cannot refuse it; that makes CATENARY_PROVISION_TOKEN the most powerful
-// credential in the service. Nothing in the database can grant it (ruling 2), so
+// A re-invite is how a person with no signed-in device gets a new one, so the
+// surface cannot refuse an existing person (a signed-in person adds their own on
+// POST /devices/enrollment, CANT-366, which can name nobody else); that makes
+// CATENARY_PROVISION_TOKEN the most powerful credential in the service. Nothing in the database can grant it (ruling 2), so
 // no SQL injection and no restored backup can mint one, and rotation is a Signet
 // change and a restart of both services.
 //

@@ -75,7 +75,7 @@ on the open internet.
 
 **The provisioning port is `expose`d on `construct_net` and NEVER under `ports:`, and no router, service URL or label points at it.** CANT-131 adds a SECOND listener to this process — its own `http.Server`, its own mux, serving `POST /accounts`, `GET /accounts` and `POST /accounts/{id}/deactivate` and nothing else — which Purser's `catenary` connector calls to create, look up and deactivate accounts. The rule above about the host applies to it with more force, not less: `expose` makes it reachable from `construct_net`, which is all Purser needs, and a `ports:` entry would put account creation on the host. There is also no Traefik router for it, no `traefik.http.services.*.loadbalancer.server.port` naming it, and no entry in `config/traefik/dynamic/routers.yml` — publishing it has to be a deliberate act rather than the absence of a deny rule, which is the honest version of ruling 1: the port is not structurally unreachable, and what keeps the door safe is the credential plus a listener that serves nothing else.
 
-**Why that matters more than it does for 4012.** The credential on that port can obtain an enrollment token for any person in the service, and an enrollment token redeems into a device enrolled as them — every conversation they are in, every message in it. Re-invite is the only way anyone ever gets a second device, so the surface cannot refuse it. It is the most powerful credential Catenary has, and the only one that grants nothing in the database: rotating it is a Signet change and a restart of both services.
+**Why that matters more than it does for 4012.** The credential on that port can obtain an enrollment token for any person in the service, and an enrollment token redeems into a device enrolled as them — every conversation they are in, every message in it. A re-invite is how a person with no signed-in device gets a new one, so the surface cannot refuse an existing person. A signed-in person can add a device without this credential and without naming anyone (see **Adding a device from the app** below). It is the most powerful credential Catenary has, and the only one that grants nothing in the database: rotating it is a Signet change and a restart of both services.
 
 **Catenary's two variables, and it is both or neither.**
 
@@ -97,6 +97,16 @@ One without the other **refuses to boot**, with a message naming the missing var
 ## Backups
 
 Catenary's database backups are `construct-server`'s job: see `construct-server/docs/backups.md`.
+
+## Adding a device from the app
+
+**Off until `CATENARY_ENROLL_ORIGIN` is set.** Unset, `POST /devices/enrollment` is not registered (a `POST` to it answers `405`), `GET /devices` does not say `can_add_device`, and a client offers no control. Set, a signed-in person can mint a token that enrolls one more device **on their own account and nobody else's** (CANT-366). It is not a secret; setting it in production is a `construct-server` change (SERV-535).
+
+| variable | what it is |
+|---|---|
+| `CATENARY_ENROLL_ORIGIN` | the `https` origin the returned invitation link points at, `https://host[:port]`, with no path and no trailing slash. Anything else refuses to boot. It must be an address **a new device can reach**, which is not necessarily the one the person minting is on: the Android app enrolls at the host with no Cloudflare Access |
+
+The token is single use and lasts **10 minutes**; minting replaces any unused enrollment token the person had, a Purser invitation included. It dies if the device that minted it is revoked before it is redeemed, and a device already added is revoked separately. Each account may mint three times in a burst and then once every ten minutes (`429 rate_limited`); the bucket is in process, so a restart refills it. Unsetting the variable stops new tokens at the next restart, and those already minted run out within their lifetime.
 
 ## Media
 

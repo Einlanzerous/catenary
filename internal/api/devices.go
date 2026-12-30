@@ -37,7 +37,18 @@ import (
 // page rather than a branch that fakes one.
 func devicesHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		viewer, ok := d.CallerID(r)
+		// Where the mint route exists the whole Caller is needed, because
+		// can_add_device is about the caller's kind; one authentication either
+		// way.
+		var viewer uuid.UUID
+		var canAdd, ok bool
+		if d.canMintEnrollment() {
+			var caller store.Caller
+			caller, ok = d.Caller(r)
+			viewer, canAdd = caller.UserID, ok && !caller.IsBot()
+		} else {
+			viewer, ok = d.CallerID(r)
+		}
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "unauthorized"})
 			return
@@ -49,7 +60,13 @@ func devicesHandler(d Deps) http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, serverError(err, "device list failed"))
 			return
 		}
-		writeJSON(w, http.StatusOK, wireview.DeviceList(rows))
+		page := wireview.DeviceList(rows)
+		if canAdd {
+			// Omitted rather than false when not: absent is what a server
+			// without the route says, and means the same.
+			page.CanAddDevice = &canAdd
+		}
+		writeJSON(w, http.StatusOK, page)
 	}
 }
 

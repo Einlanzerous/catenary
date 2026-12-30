@@ -159,6 +159,8 @@ configuration is env-only, CATENARY_-prefixed. There are no config files.
   CATENARY_LINKPREVIEW_MAX_REDIRECTS        redirects followed. Default 3.
   CATENARY_HEARTBEAT_INTERVAL_SEC  how often ready tells the client to ping. Default 35, 5-90.
   CATENARY_MISSED_PONG_LIMIT       missed pings before severance, both ends. Default 2, at least 1.
+  CATENARY_ENROLL_ORIGIN           https://host[:port] a new device can reach. Set: a signed-in person can
+                                   add a device (POST /devices/enrollment). Unset: no such route.
 
 The provisioning surface (CANT-131) is a SECOND listener, off the router, which
 Purser's connector calls to create, look up and deactivate accounts. Both of its
@@ -388,6 +390,8 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 	var revokeOwnDeviceFn func(context.Context, uuid.UUID, uuid.UUID) (bool, error)
 	var updateOwnDeviceFn func(context.Context, uuid.UUID, uuid.UUID, store.DevicePatch) (bool, error)
 	var revokeOtherDevicesFn func(context.Context, uuid.UUID, uuid.UUID) (int64, error)
+	// CANT-428: "add a device" is off unless an enrollment origin is configured.
+	var mintEnrollmentFn func(context.Context, store.Caller) (store.IssuedToken, error)
 	// CANT-22: the socket's three seams, all off the same condition. The
 	// upgrade calls the SAME Authenticate the REST adapter above calls — one
 	// seam, two transports, so a revoked device is refused at both doors by
@@ -451,6 +455,10 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 
 		findOrCreateSelfFn = st.FindOrCreateSelf
 		setMutedFn = st.SetMuted
+		if cfg.EnrollOrigin != "" {
+			mintEnrollmentFn = st.MintDeviceEnrollment
+			logger.Info("device enrollment enabled", "origin", cfg.EnrollOrigin)
+		}
 		if cfg.FCMServiceAccount != "" {
 			setPushTokenFn = st.SetPushToken
 			clearPushTokenFn = st.ClearPushToken
@@ -622,6 +630,10 @@ func setup(cfg config.Config, logger *slog.Logger, st *store.Store) deps {
 			// The routed listener only. provision.Deps never sees it, so
 			// the second port serves none of the client.
 			Web: web,
+
+			// CANT-428. Both or no route.
+			MintDeviceEnrollment: mintEnrollmentFn,
+			EnrollOrigin:         cfg.EnrollOrigin,
 		}),
 	}
 }

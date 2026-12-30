@@ -198,10 +198,11 @@ func accountView(a store.PersonAccount) (account, bool) {
 // ensure creates a person, finds an active one, or reactivates a deactivated
 // one, and returns a fresh enrollment token either way.
 //
-// ONE CALL, IDEMPOTENT, AND THE TOKEN IS ALWAYS FRESH. A re-invite is how anybody
-// gets a second device, so `ensure` on an existing person cannot refuse — and the
-// new token supersedes any unredeemed one, which is the store's own behaviour and
-// is why the first token stops working after a second call.
+// ONE CALL, IDEMPOTENT, AND THE TOKEN IS ALWAYS FRESH. A re-invite is how a
+// person with no signed-in device gets a new one, so `ensure` on an existing
+// person cannot refuse — and the new token supersedes any unredeemed one, which
+// is the store's own behaviour and is why the first token stops working after a
+// second call.
 //
 // REACTIVATION IS RULING 5 AND IT IS NOT THIS PACKAGE'S DOING. A deactivated
 // person is swept — every device, every token, any pending invitation — the

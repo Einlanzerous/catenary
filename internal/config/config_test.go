@@ -568,3 +568,69 @@ func TestLinkPreviewsRejects(t *testing.T) {
 		})
 	}
 }
+
+// CANT-428. Unset is off; anything set that is not exactly an https origin
+// refuses to boot, naming the variable and never quoting the value.
+func TestEnrollOrigin(t *testing.T) {
+	load := func(v string) (Config, error) {
+		setEnv(t, map[string]string{"CATENARY_DATABASE_URL": "postgres://x/y", "CATENARY_ENROLL_ORIGIN": v})
+		return Load()
+	}
+	if !slices.Contains(envVarsReadByLoad(t), "CATENARY_ENROLL_ORIGIN") {
+		t.Fatal("CATENARY_ENROLL_ORIGIN is invisible to the env scanner")
+	}
+	for _, v := range []string{"", "   "} {
+		c, err := load(v)
+		if err != nil || c.EnrollOrigin != "" {
+			t.Errorf("%q: origin %q, err %v; want off", v, c.EnrollOrigin, err)
+		}
+	}
+	for _, v := range []string{
+		"https://catenary-direct.example.test",
+		"https://chat.example.test:8443",
+		"https://192.0.2.7",
+		"https://[2001:db8::1]:443",
+		" https://chat.example.test ",
+	} {
+		c, err := load(v)
+		if err != nil || c.EnrollOrigin != strings.TrimSpace(v) {
+			t.Errorf("%q: origin %q, err %v; want it accepted", v, c.EnrollOrigin, err)
+		}
+	}
+	const marker = "SECRETMARKER"
+	for _, v := range []string{
+		"http://chat.example.test",
+		"chat.example.test",
+		"//chat.example.test",
+		"https:chat.example.test",
+		"https://",
+		"https://:443",
+		"https://chat.example.test/",
+		"https://chat.example.test/app",
+		"https://chat.example.test?x=1",
+		"https://chat.example.test?",
+		"https://chat.example.test#",
+		"https://chat.example.test/#enroll=" + marker,
+		"https://" + marker + "@chat.example.test",
+		"https://chat.example.test:",
+		"https://chat.example.test:0",
+		"https://chat.example.test:70000",
+		"https://chat example.test",
+		"https://a.example.test,https://b.example.test",
+		"https://::1",
+		"https://[chat.example.test]",
+		"https://*.example.test",
+	} {
+		_, err := load(v)
+		if err == nil {
+			t.Errorf("%q was accepted", v)
+			continue
+		}
+		if !strings.Contains(err.Error(), "CATENARY_ENROLL_ORIGIN") {
+			t.Errorf("%q: %v does not name the variable", v, err)
+		}
+		if strings.Contains(err.Error(), marker) {
+			t.Errorf("the refusal quotes the value: %v", err)
+		}
+	}
+}
