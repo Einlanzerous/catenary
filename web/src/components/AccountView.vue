@@ -288,7 +288,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <!-- Add a device: static text, no control (the enrollment flow is its own decision). -->
         <div class="add">
           <p class="add-title">Add a device</p>
-          <p class="add-text">Run <span class="mono">purser invite</span> and paste the token on the new device.</p>
+          <p class="add-text">Ask whoever runs this server for a new enrollment token, and paste it on the new device.</p>
         </div>
 
         <div v-if="others > 0" class="bulk">
@@ -730,10 +730,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   font: var(--type-secondary);
   line-height: 18px;
   color: var(--text-secondary);
-}
-.add-text .mono {
-  font-size: 11.5px;
-  color: var(--text-primary);
 }
 
 .bulk {

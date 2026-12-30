@@ -1590,7 +1590,7 @@ async function main() {
     check('and a fresh one is not', sessionsPage.split('UNUSED 30+ DAYS').length === 2)
     check('a device that never reported is dashes, not an error', sessionsPage.includes('— · — · LAST SEEN —') && !sessionsPage.includes('undefined') && !sessionsPage.includes('null'))
     check('the one bulk action says how many it hits', sessionsPage.includes('SIGN OUT EVERYWHERE ELSE') && sessionsPage.includes('Revokes the 3 other devices. This one stays signed in.'))
-    check('Add a device is text, with no control', sessionsPage.includes('Add a device') && sessionsPage.includes('purser invite'))
+    check('Add a device is text, with no control', sessionsPage.includes('Add a device') && sessionsPage.includes('Ask whoever runs this server for a new enrollment token, and paste it on the new device.') && !sessionsPage.includes('purser'))
     check('the current device can be signed out, and the others revoked', sessionsPage.includes('>SIGN OUT<') && sessionsPage.includes('>REVOKE<') && sessionsPage.includes('>RENAME<'))
     check('a live device is listed by name', sessionsPage.includes("Rosa Pixel 8"))
     check('and offers REVOKE', sessionsPage.includes('REVOKE'))
