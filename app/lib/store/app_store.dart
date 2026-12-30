@@ -25,8 +25,13 @@
 // isolate changes this file and no widget. test/store_boundary_test.dart holds
 // both. The controls' commands are the four below `start`: [send], [retry],
 // [discard] and [retryNow]. Each is a `Future`, and none returns before the
-// outbox or the transport has taken the call. `read` and `typing` are not here:
-// no widget sends either yet.
+// outbox or the transport has taken the call. `typing` is not here: no widget
+// sends it yet.
+//
+// WHAT HAS BEEN READ IS `ReadMarks`'S (CANT-455), one per session. The widgets
+// report what is on screen ([openThread], [leaveThread], [setThreadShown],
+// [setFront], [setVisible]) and read the badge and the rule back off the
+// [ConversationView]; nothing here or above sends a `read` itself.
 
 import 'dart:async';
 import 'dart:io';
@@ -186,6 +191,7 @@ ThreadMessage journalMessage(wire.Message m, {required String me, required Map<S
     link: link == null ? null : linkPreviewView(link),
     status: deliveryStatus(m.state),
     readBy: m.readBy,
+    clientId: m.clientId,
   );
 }
 
@@ -210,6 +216,7 @@ ThreadMessage outboxMessage(OutboxItem item, {required int seq, required Map<Str
     status: outboxStatus(o.state),
     failure: o.error,
     retrying: o.retrying,
+    clientId: o.clientId,
   );
 }
 
@@ -231,6 +238,7 @@ List<ConversationView> conversationViews({
   required String me,
   required bool secure,
   Map<String, List<String>> typing = const {},
+  ReadState Function(String conversationId)? read,
 }) {
   final users = projection.users;
   final records = <String, List<wire.Message>>{};
@@ -289,6 +297,7 @@ List<ConversationView> conversationViews({
       ],
       secure: secure,
       unacked: tails[c.id]?.length ?? 0,
+      read: read?.call(c.id),
     ));
   }
   // Most recent first, by what the rail says each last held (`last`: the newer
@@ -356,6 +365,17 @@ final class AppStore extends ChangeNotifier {
   /// Run with a conversation's id when it is opened: its notification is done
   /// with (store/push.dart). Null where there is no push.
   void Function(String conversationId)? onOpened;
+
+  /// Run with a conversation's id when a page shows it read, here or on another
+  /// device: its notification is done with too (store/push.dart).
+  void Function(String conversationId)? onRead;
+
+  ReadMarks? _reads;
+  var _readsDirty = false;
+
+  /// Whether the app is resumed, as [setFront] last said. Not in front until
+  /// it is said.
+  var _front = false;
 
   /// The conversation a tapped notification asked for, until it is shown.
   String? _requested;
@@ -526,6 +546,17 @@ final class AppStore extends ChangeNotifier {
     _foreground ??= ForegroundHold(_seams.directory, _seams.lifecycle, onScreen: _seams.onScreen());
     _remembered = readOpenConversation(_seams.directory, session.credential.userId);
     final transport = session.transport;
+    // BEFORE anything else that subscribes and may call `catchUp()`: a visit
+    // settles on a catch-up, and it must see each one begin and complete.
+    final reads = ReadMarks(
+      transport: transport,
+      me: session.credential.userId,
+      front: _front,
+      now: _now,
+      logger: _seams.logger ?? const SilentLogger(),
+    );
+    _reads = reads;
+    reads.onChange(_readsChanged);
     // Once per session, after the first completed catch-up (CANT-254 ruling 3,
     // B). A failure is quiet; the next launch asks again.
     final ensure = EnsureSelfOnce(
@@ -544,6 +575,11 @@ final class AppStore extends ChangeNotifier {
       transport.onApply((applied) {
         _projection = projectApplied(_projection, applied);
         _show();
+        if (applied.source == AppliedSource.page) {
+          for (final c in applied.conversations) {
+            if (c.firstUnreadSeq == null) onRead?.call(c.id);
+          }
+        }
       }),
       transport.subscribe((s) {
         ensure.observe(ready: s.ready, caughtUp: s.caughtUp);
@@ -580,6 +616,44 @@ final class AppStore extends ChangeNotifier {
     _show();
     onSession?.call(session, _seams);
     return true;
+  }
+
+  /// A thread was opened: a new visit, unless it is the one already open.
+  Future<void> openThread(String conversationId) async => _reads?.open(conversationId);
+
+  /// Back to the list. Covering the thread is not this ([setThreadShown]).
+  Future<void> leaveThread() async => _reads?.leave();
+
+  /// Whether the open thread's route is the current one.
+  Future<void> setThreadShown(bool shown) async => _reads?.setShown(shown);
+
+  /// Whether the app is resumed.
+  Future<void> setFront(bool front) async {
+    _front = front;
+    _reads?.setFront(front);
+  }
+
+  /// The ids of the messages whose bottom edge is in the open thread's
+  /// viewport. Replaces what was last reported.
+  Future<void> setVisible(Iterable<String> messageIds) async => _reads?.setVisible(messageIds);
+
+  // `ReadMarks` can say so from inside a call a widget is making, so the views
+  // are rebuilt after it, once however many times it spoke.
+  void _readsChanged() {
+    if (_readsDirty) return;
+    _readsDirty = true;
+    scheduleMicrotask(() {
+      _readsDirty = false;
+      _show();
+    });
+  }
+
+  ReadState _readState(ReadMarks reads, String conversationId) {
+    final rule = reads.rule(conversationId);
+    return ReadState(
+      badge: reads.badge(conversationId),
+      rule: rule == null ? null : ThreadRule(before: rule.before, count: rule.count),
+    );
   }
 
   /// The composer's send: the text becomes an outbox entry in [conversationId],
@@ -967,6 +1041,7 @@ final class AppStore extends ChangeNotifier {
       me: session.credential.userId,
       secure: addressIsSecure(session.address),
       typing: _typing,
+      read: _reads == null ? null : (id) => _readState(_reads!, id),
     );
     _showStatus();
   }
@@ -1013,6 +1088,8 @@ final class AppStore extends ChangeNotifier {
       off();
     }
     _offs = [];
+    _reads?.dispose();
+    _reads = null;
   }
 
   /// Stops listening and ends the session: the transport stops, the outbox

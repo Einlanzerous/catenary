@@ -4,10 +4,11 @@
 //
 // DERIVED, NOT STORED, wherever the two could disagree (Invariant 3). There
 // is no stored unread count: the rail's badge and the thread's "N NEW" rule
-// both come from `firstUnreadSeq`, so they cannot drift apart, and neither
-// counts your own messages — you cannot have an unread message you sent. A
-// transcript's word count is derived from the text on screen. A stamp is
-// derived from `now`.
+// start from one derivation over `first_unread_seq` and the messages held, and
+// the rule is then held for the visit while the badge follows what this device
+// has read. Neither counts your own messages — you cannot have an unread
+// message you sent. A transcript's word count is derived from the text on
+// screen. A stamp is derived from `now`.
 //
 // These are view models. An enrolled device's are built from the journal and
 // the outbox by store/app_store.dart; the specimen screen's and the widget
@@ -120,6 +121,28 @@ class LinkPreviewView {
   bool get isEmpty => cleanTitle == null && cleanDescription == null && !hasImage;
 }
 
+/// The "N NEW" rule: it sits above the message holding seq [before] and says
+/// [count].
+@immutable
+class ThreadRule {
+  const ThreadRule({required this.before, required this.count});
+
+  final int before;
+  final int count;
+}
+
+/// What this device's read marks say of one conversation
+/// (`ReadMarks`, schema/vectors/read-mark.json).
+@immutable
+class ReadState {
+  const ReadState({required this.badge, this.rule});
+
+  final int badge;
+
+  /// Held for the visit; null for a conversation that is not open.
+  final ThreadRule? rule;
+}
+
 @immutable
 class ThreadMessage {
   const ThreadMessage({
@@ -137,7 +160,12 @@ class ThreadMessage {
     this.readBy,
     this.failure,
     this.retrying = false,
+    this.clientId,
   });
+
+  /// The sender's own id for it, when known: what stays the same as an entry
+  /// of yours becomes the server's record.
+  final String? clientId;
 
   final String id;
   final int seq;
@@ -177,7 +205,12 @@ class ConversationView {
     this.typing = const [],
     this.secure = true,
     this.unacked = 0,
+    this.read,
   });
+
+  /// This device's read marks for it. Null where there are none — a fixture —
+  /// and then the badge and the rule are the record's alone.
+  final ReadState? read;
 
   final String id;
   final ConversationKind kind;
@@ -215,9 +248,19 @@ class ConversationView {
     return entry.at.isBefore(record.at) ? record : entry;
   }
 
-  /// What is new here: messages at or past `firstUnreadSeq` that somebody
-  /// else wrote. The badge and the "N NEW" rule are both this number.
-  int get newCount {
+  /// The unread messages: what the rail's badge counts.
+  int get newCount => read?.badge ?? _recordCount;
+
+  /// The thread's "N NEW" rule, or null when there is none to draw.
+  ThreadRule? get rule {
+    final held = read;
+    if (held != null) return held.rule;
+    final from = firstUnreadSeq;
+    final count = _recordCount;
+    return from == null || count == 0 ? null : ThreadRule(before: from, count: count);
+  }
+
+  int get _recordCount {
     final from = firstUnreadSeq;
     if (from == null) return 0;
     return messages.where((m) => m.seq >= from && !m.mine).length;
@@ -355,8 +398,7 @@ class GroupRow extends ThreadRow {
 /// day, and the unread rule; nothing else splits one.
 List<ThreadRow> threadRows(ConversationView c) {
   final rows = <ThreadRow>[];
-  final newCount = c.newCount;
-  final from = c.firstUnreadSeq;
+  final rule = c.rule;
   var ruled = false;
   List<ThreadMessage>? run;
   ThreadMessage? previous;
@@ -367,9 +409,9 @@ List<ThreadRow> threadRows(ConversationView c) {
       broke = true;
     }
     // Above the first message that is new to you: your own are never new, so
-    // the rule sits above the first of somebody else's at or past the marker.
-    if (!ruled && newCount > 0 && from != null && m.seq >= from && !m.mine) {
-      rows.add(NewRow(newCount));
+    // the rule sits above the first of somebody else's at or past its seq.
+    if (!ruled && rule != null && m.seq >= rule.before && !m.mine) {
+      rows.add(NewRow(rule.count));
       ruled = broke = true;
     }
     if (broke || run == null || previous!.authorId != m.authorId) {

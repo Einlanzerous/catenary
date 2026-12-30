@@ -124,6 +124,8 @@ final class DevicePush {
       final launched = await notifier.launchedFrom();
       if (launched != null) store.requestOpen(launched);
       store.onOpened = (id) => unawaited(notifier.cancel(id));
+      // Read while the app runs, here or elsewhere (CANT-456).
+      store.onRead = (id) => unawaited(notifier.cancel(id));
       final push = DevicePush._(notifier);
       store.onSession = (session, seams) => unawaited(push.attach(session, seams));
       // A wake with the app open comes here and not to [catenaryWake]: no
