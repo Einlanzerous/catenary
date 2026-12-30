@@ -1,11 +1,12 @@
 /// The account's device calls (CANT-397, the Dart half of CANT-365): the list,
-/// the own-device PATCH (rename and self-report), revoke one and sign out
-/// everywhere else, and [DeviceBook], the list a screen holds.
+/// the own-device PATCH (rename and self-report), revoke one, sign out
+/// everywhere else, add a device (CANT-431, the Dart half of CANT-366), and
+/// [DeviceBook], the list a screen holds.
 ///
 /// THE BODIES ARE THE GENERATED ENCODERS' AND THE ANSWERS THE GENERATED
 /// DECODERS' (`DevicePatchRequest`, `DeviceListResponse`,
-/// `DeviceRevokeOthersResponse`); nothing here is a second definition of a
-/// wire type. A 2xx whose body does not decode is not an answer from Catenary
+/// `DeviceRevokeOthersResponse`, `DeviceEnrollmentResponse`); nothing here is
+/// a second definition of a wire type. A 2xx whose body does not decode is not an answer from Catenary
 /// (a captive portal's page is a 200) and is [DeviceUnreachable].
 ///
 /// A MUTATION'S RESULT IS A RE-READ (CANT-365's criterion: "a revoke or
@@ -23,6 +24,16 @@
 /// caller's, does not exist or is already revoked, on purpose (it does not
 /// say which). That is a success here too; the re-read is what shows whether
 /// anything moved.
+///
+/// AN ADD-DEVICE ANSWER IS TWO CREDENTIALS, the token and the link: whoever
+/// redeems one enrolls as this person (CANT-366's NO LEAK). This file hands
+/// them to the caller in the [AddDeviceMinted] it returns and keeps no copy:
+/// neither [DevicesApi] nor [DeviceBook] has a field for them, nothing here
+/// logs, and it opens no store, journal or file. A failure carries no body and no decode error, because the generated
+/// decoder's error for a malformed token QUOTES the token. What a caller does
+/// with the value is the caller's to get right: it goes on screen and to the
+/// clipboard the person asked for, never into storage, a log, a URL or the
+/// outbox.
 library;
 
 import 'dart:async';
@@ -64,6 +75,57 @@ final class DeviceUnreachable<T> extends DeviceResult<T> {
   const DeviceUnreachable();
 }
 
+/// What `POST /devices/enrollment` came to. Its own type rather than a
+/// [DeviceResult] because two answers need saying that no other device call
+/// has: the route is not there, and not yet.
+sealed class AddDeviceResult {
+  const AddDeviceResult();
+}
+
+/// Minted. [enrollment] is the only copy there is: the server keeps the token's
+/// hash alone. It replaced any unused enrollment token this person had. The
+/// time left is [DeviceEnrollmentResponse.enrollmentExpiresAt]'s, never a
+/// lifetime of the client's own.
+///
+/// NO `toString` of its own, here or on the wire type: one that printed a field
+/// would put a credential into whatever logs this object.
+final class AddDeviceMinted extends AddDeviceResult {
+  const AddDeviceMinted(this.enrollment);
+
+  final DeviceEnrollmentResponse enrollment;
+}
+
+/// `405` or `404`: this server does not offer it. A server with the feature off
+/// answers 405 (its `PATCH /devices/{id}` pattern matches the path), as does a
+/// server that predates the route, and a hop with no such path answers 404.
+final class AddDeviceNotOffered extends AddDeviceResult {
+  const AddDeviceNotOffered();
+}
+
+/// `429`: over the per-account limit. Nothing was minted, and a token minted
+/// earlier still redeems. [retryAfterSec] is the server's wait, null when the
+/// body did not carry one.
+final class AddDeviceRateLimited extends AddDeviceResult {
+  const AddDeviceRateLimited(this.retryAfterSec);
+
+  final int? retryAfterSec;
+}
+
+/// The server answered and refused (403 is a bot). Nothing was minted.
+final class AddDeviceRefused extends AddDeviceResult {
+  const AddDeviceRefused(this.status, this.code);
+
+  final int status;
+  final String? code;
+}
+
+/// Nothing usable came back, on [DeviceUnreachable]'s terms. A token may have
+/// been minted and lost on the way, replacing the previous one, so a screen
+/// must not say an earlier link still works.
+final class AddDeviceUnreachable extends AddDeviceResult {
+  const AddDeviceUnreachable();
+}
+
 /// What an accept function returns for a 2xx it does not recognize.
 const Object _unrecognized = Object();
 
@@ -83,9 +145,10 @@ final class DevicesApi {
   final Duration timeout;
 
   /// `GET /devices`: the caller's own devices, oldest first, revoked ones
-  /// included.
-  Future<DeviceResult<List<Device>>> list() =>
-      _call('GET', '/devices', null, (status, json) => status == 200 ? DeviceListResponse.fromJson(json).devices : _unrecognized);
+  /// included, and whether this server would let the caller add one
+  /// (`can_add_device`, absent meaning no).
+  Future<DeviceResult<DeviceListResponse>> list() =>
+      _call('GET', '/devices', null, (status, json) => status == 200 ? DeviceListResponse.fromJson(json) : _unrecognized);
 
   /// `PATCH /devices/{id}` with only [name]: rename. The server bounds it as
   /// enrollment does (1 to 128 bytes) and answers 400 outside that.
@@ -122,12 +185,43 @@ final class DevicesApi {
         (status, json) => status == 200 ? DeviceRevokeOthersResponse.fromJson(json).revoked : _unrecognized,
       );
 
-  Future<DeviceResult<T>> _call<T>(
-    String method,
-    String path,
-    Map<String, dynamic>? body,
-    Object? Function(int status, Object? json) accept,
-  ) async {
+  /// `POST /devices/enrollment`: a token that enrolls one more device on the
+  /// caller's own account. No body: the server takes the account and the
+  /// minting device from the access token alone.
+  ///
+  /// A SUCCESS MINTS A REAL TOKEN AND REPLACES ANY UNUSED ONE, so this is sent
+  /// for a person's tap and never to find out whether the route exists; that is
+  /// `can_add_device` on [list]. The one repeat is the refresh-and-retry after
+  /// Catenary's own 401, which minted nothing.
+  Future<AddDeviceResult> addDevice() async {
+    final res = await _exchange('POST', '/devices/enrollment', null);
+    if (res == null) return const AddDeviceUnreachable();
+    // By status alone, before the body is read: the mux's 405 is plain text.
+    if (res.status == 404 || res.status == 405) return const AddDeviceNotOffered();
+    if (res.status == 429) {
+      int? wait;
+      try {
+        wait = ServerError.fromJson(jsonDecode(res.body)).retryAfterSec;
+      } catch (_) {}
+      return AddDeviceRateLimited(wait);
+    }
+    final json = _json(res.body);
+    if (res.status == 200) {
+      try {
+        return AddDeviceMinted(DeviceEnrollmentResponse.fromJson(json));
+      } catch (_) {
+        // Dropped unread: the error can quote the token.
+        return const AddDeviceUnreachable();
+      }
+    }
+    if (res.status < 400 || res.status >= 500 || json is! Map) return const AddDeviceUnreachable();
+    final code = json['code'];
+    return AddDeviceRefused(res.status, code is String ? code : null);
+  }
+
+  /// One authenticated request and the refresh-and-retry a Catenary 401 earns.
+  /// Null when nothing usable came back.
+  Future<HttpAnswer?> _exchange(String method, String path, Map<String, dynamic>? body) async {
     var retried = false;
     while (true) {
       final Credential cred;
@@ -156,34 +250,48 @@ final class DevicesApi {
           timer.cancel();
         }
       } catch (_) {
-        return DeviceUnreachable<T>();
+        return null;
       }
       if (isCatenaryUnauthorized(res.status, res.body)) {
         // The token may simply have expired: one refresh, one retry.
-        if (retried || !await _cred.onSyncUnauthorized(cred)) return DeviceUnreachable<T>();
+        if (retried || !await _cred.onSyncUnauthorized(cred)) return null;
         retried = true;
         continue;
       }
-      Object? json;
-      try {
-        json = jsonDecode(res.body);
-      } on FormatException {
-        json = null;
-      }
-      if (res.status >= 200 && res.status < 300) {
-        try {
-          final v = accept(res.status, json);
-          return identical(v, _unrecognized) ? DeviceUnreachable<T>() : DeviceDone<T>(v as T);
-        } catch (_) {
-          return DeviceUnreachable<T>();
-        }
-      }
-      // A hop's error page is not Catenary refusing: only a JSON object body
-      // is read for a code, and a 5xx is never a refusal of this request.
-      if (res.status >= 500 || json is! Map) return DeviceUnreachable<T>();
-      final code = json['code'];
-      return DeviceRefused<T>(res.status, code is String ? code : null);
+      return res;
     }
+  }
+
+  Object? _json(String body) {
+    try {
+      return jsonDecode(body);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<DeviceResult<T>> _call<T>(
+    String method,
+    String path,
+    Map<String, dynamic>? body,
+    Object? Function(int status, Object? json) accept,
+  ) async {
+    final res = await _exchange(method, path, body);
+    if (res == null) return DeviceUnreachable<T>();
+    final json = _json(res.body);
+    if (res.status >= 200 && res.status < 300) {
+      try {
+        final v = accept(res.status, json);
+        return identical(v, _unrecognized) ? DeviceUnreachable<T>() : DeviceDone<T>(v as T);
+      } catch (_) {
+        return DeviceUnreachable<T>();
+      }
+    }
+    // A hop's error page is not Catenary refusing: only a JSON object body
+    // is read for a code, and a 5xx is never a refusal of this request.
+    if (res.status >= 500 || json is! Map) return DeviceUnreachable<T>();
+    final code = json['code'];
+    return DeviceRefused<T>(res.status, code is String ? code : null);
   }
 }
 
@@ -231,6 +339,7 @@ final class DeviceBook {
   final DevicesApi _api;
   List<Device> _devices = const [];
   var _loaded = false;
+  var _canAddDevice = false;
   // Reads are numbered as they start; a read that finishes after a later one
   // has started is older than what that one will hold, and is dropped, so
   // overlapping actions cannot leave a pre-mutation list held.
@@ -242,14 +351,21 @@ final class DeviceBook {
   /// False until a read has succeeded.
   bool get loaded => _loaded;
 
+  /// Whether to offer the add-a-device control: the last list read said
+  /// `can_add_device: true`. False until a read has succeeded, and each read
+  /// replaces it, so one that omits the field withdraws an earlier true. A
+  /// failed read leaves it as it was.
+  bool get canAddDevice => _canAddDevice;
+
   /// Re-reads `GET /devices`. On any failure the held list is untouched.
   Future<DeviceAction> refresh() async {
     final n = ++_started;
     final r = await _api.list();
-    if (r is DeviceDone<List<Device>>) {
-      final read = List<Device>.unmodifiable(r.value);
+    if (r is DeviceDone<DeviceListResponse>) {
+      final read = List<Device>.unmodifiable(r.value.devices);
       if (n == _started) {
         _devices = read;
+        _canAddDevice = r.value.canAddDevice == true;
         _loaded = true;
       }
       return DeviceActionShown(read);
@@ -264,6 +380,21 @@ final class DeviceBook {
   Future<DeviceAction> revoke(String deviceId) => _then(_api.revoke(deviceId));
 
   Future<DeviceAction> revokeOthers() => _then(_api.revokeOthers());
+
+  /// [DevicesApi.addDevice] for a screen that holds this book. The answer is
+  /// handed back and not kept. A mint changes no row of the list (the new
+  /// device appears when it redeems), so nothing is re-read, except after
+  /// [AddDeviceNotOffered]: the held list is stale, so [canAddDevice] goes
+  /// false at once, whether or not the re-read that follows answers, and a read
+  /// still in flight from before cannot bring it back.
+  Future<AddDeviceResult> addDevice() async {
+    final r = await _api.addDevice();
+    if (r is AddDeviceNotOffered) {
+      _canAddDevice = false;
+      await refresh();
+    }
+    return r;
+  }
 
   Future<DeviceAction> _then(Future<DeviceResult<Object?>> call) async {
     final r = await call;
