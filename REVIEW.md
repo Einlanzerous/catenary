@@ -149,10 +149,10 @@ and Go are generated from it.
 
 ### 3. Derived rather than stored, wherever the two could disagree
 
-There is no stored unread count: the badge and the "N NEW" rule both come from
-`first_unread_seq`, so they cannot drift. `head_seq` is served from
-`conversations.last_seq` and is not a column. Transcript word counts come from
-the text on screen.
+There is no stored unread count: the badge and the "N NEW" rule both start from
+one derivation over `first_unread_seq` and the messages held, and the rule is
+then held for the visit. `head_seq` is served from `conversations.last_seq` and
+is not a column. Transcript word counts come from the text on screen.
 
 A new **stored** column that duplicates something already derivable is
 Important — say what the two sources are and how they come apart.

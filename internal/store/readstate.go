@@ -4,9 +4,10 @@ package store
 // claim, and the one derivation everything unread is read off.
 //
 // There is NO STORED UNREAD COUNT, here or anywhere. The rail badge and the
-// thread's "N NEW" divider both come from first_unread_seq, so they cannot
-// drift apart, and neither counts the reader's own messages. That is Invariant
-// 3 stated as a query rather than as a convention.
+// thread's "N NEW" divider both start from one derivation, over first_unread_seq
+// and the messages a client holds, and the divider is then held for the visit
+// (schema/vectors/read-mark.json). Neither counts the reader's own messages.
+// That is Invariant 3 stated as a query rather than as a convention.
 
 import (
 	"context"

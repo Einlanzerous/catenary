@@ -14,6 +14,9 @@ name: app
 # reason: app/test/typing_test.dart and app/test/states_test.dart read them.
 # web/src/account.ts likewise: app/test/enroll_failures_test.dart reads the
 # web's enrollment sentences out of it.
+# schema/vectors/read-mark.json is the table the web and Dart clients hold the
+# read-mark rule to (CANT-452). The CANT-450 plan lists it here; nothing under
+# app/test opens it, so the pin test below does not guard this entry.
 # app/test/pins_test.dart derives that list from what app/test opens and fails
 # when either list here misses one (CANT-203 ruling 2).
 #
@@ -33,6 +36,7 @@ on:
       - "testdata/media/**"
       - "server/spec/testdata/read-fraction.json"
       - "schema/vectors/link-detection.json"
+      - "schema/vectors/read-mark.json"
       - "dart/**"
       - "dart-client/**"
       - ".github/workflows/app.yml"
@@ -47,6 +51,7 @@ on:
       - "testdata/media/**"
       - "server/spec/testdata/read-fraction.json"
       - "schema/vectors/link-detection.json"
+      - "schema/vectors/read-mark.json"
       - "dart/**"
       - "dart-client/**"
       - ".github/workflows/app.yml"

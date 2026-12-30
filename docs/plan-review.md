@@ -167,9 +167,10 @@ neighbours in `internal/wire/generated.go`.
 
 ### 4. Derived rather than stored — blocking where the two could disagree
 
-There is no stored unread count; `first_unread_seq` drives both the badge and
-the "N NEW" rule. `head_seq` is served from `conversations.last_seq` and is not
-a column. `initials` are computed from `display_name` at serve time. The one
+There is no stored unread count; the badge and the "N NEW" rule both start from
+one derivation over `first_unread_seq` and the messages held, and the rule is
+then held for the visit. `head_seq` is served from `conversations.last_seq` and
+is not a column. `initials` are computed from `display_name` at serve time. The one
 deliberate inverse is waveform peaks, stored and computed server-side because
 the seeded generator overflows 2^53.
 

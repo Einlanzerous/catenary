@@ -1699,12 +1699,25 @@ type Conversation struct {
 	// conversation.
 	MemberCount int64 `json:"member_count"`
 	Muted       *bool `json:"muted,omitempty"`
-	// The first seq the reader has not seen; absent means fully read. Both the rail's
-	// badge and the thread's "N NEW" rule derive from this. There is deliberately NO
-	// stored unread count on the wire, because a count and a marker can disagree and this
-	// one does: your own messages are never unread, so a count computed anywhere but from
-	// this marker gets it wrong. Absent-means-read also keeps a resync that delivers out
-	// of order from producing a wrong badge.
+	// The first seq the reader had not seen when this record was served; absent means
+	// nothing was unread THROUGH `head_seq`, and says nothing about a message above it. A
+	// CLIENT RENDERS FROM THIS AND THE MESSAGES IT HOLDS: the first unread is this field
+	// when present, and otherwise the first held message from somebody else with `seq >
+	// head_seq`; the unread messages are the held messages from others at or above it,
+	// less any the client has itself sent a receipt for. The rail's badge counts those,
+	// and the thread's "N NEW" rule starts from the same derivation and may be held still
+	// for the length of a visit. Before reporting `up_to_seq` a client holds every seq
+	// from this field, or from `head_seq + 1` when it is absent, up to the one it reports.
+	// FRESHNESS: the record is served again on every `/sync` page carrying a message of
+	// the conversation, and after the reader's own receipt advances from any of their
+	// devices; the live `conversation` frame that introduces a conversation at its first
+	// message also replaces a held record, and a live `message` frame does not refresh it,
+	// which is why the derivation above reads held messages. A bootstrap serves every
+	// record fresh. A message delivered above `head_seq` that another of the reader's
+	// devices has already read counts as unread until the record is served again. There is
+	// deliberately NO stored unread count on the wire, because a count and a marker can
+	// disagree: your own messages are never unread, so a count computed anywhere but from
+	// this marker and the held messages gets it wrong.
 	FirstUnreadSeq *Seq `json:"first_unread_seq,omitempty"`
 	// Newest seq the server holds for this conversation, or 0 when it holds none yet.
 	// INLINE RATHER THAN Seq (CANT-75): Seq's own minimum is 1 because a MESSAGE's ordinal
