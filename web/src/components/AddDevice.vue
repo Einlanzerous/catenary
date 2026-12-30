@@ -27,7 +27,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="add-device">
     <template v-if="made">
-      <div class="head">
+      <div class="made-head">
         <p class="title">Add a device</p>
         <span class="left">{{ countdown(view.left) }} LEFT</span>
       </div>
@@ -143,7 +143,8 @@ p {
   font: var(--type-meta);
 }
 
-.head {
+/* Not `.head`: App.vue indents that class below 900px. */
+.made-head {
   display: flex;
   gap: var(--s3);
   align-items: baseline;

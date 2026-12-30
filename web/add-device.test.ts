@@ -144,9 +144,10 @@ test('OFF SWITCH: a 405 or a 404 from a stale tap is not offered, and the list i
 /* ── the mint's answers ────────────────────────────────────────────────── */
 
 test('a mint answers the token, the link and the server’s own time left', async () => {
-  // SERVER_NOW is years from this machine's clock: the life is still ten minutes.
+  // SERVER_NOW is years from this machine's clock: the life is still ten minutes,
+  // less the second the `Date` header cannot say.
   await signedIn({ canAdd: true })
-  assert.deepEqual(await mintDeviceToken(), { kind: 'made', token: TOKEN, link: LINK, lifeMs: 600_000 })
+  assert.deepEqual(await mintDeviceToken(), { kind: 'made', token: TOKEN, link: LINK, lifeMs: 599_000 })
 })
 
 test('429 carries the server’s wait; other statuses their code; silence none', async () => {

@@ -571,8 +571,9 @@ export async function mintDeviceToken(): Promise<MintAnswer> {
       const made = decodeDeviceEnrollmentResponse(JSON.parse(res.body))
       res.answered()
       // Time left is the server's expiry read on the server's clock, so a
-      // browser whose clock is wrong counts down the same ten minutes.
-      const serverNow = (res.date ? Date.parse(res.date) : NaN) || Date.now()
+      // browser whose clock is wrong counts down the same ten minutes. `Date`
+      // is cut to the second, so its end is taken: never more time than there is.
+      const serverNow = (res.date ? Date.parse(res.date) + 1000 : NaN) || Date.now()
       return { kind: 'made', token: made.enrollmentToken, link: made.link, lifeMs: Date.parse(made.enrollmentExpiresAt) - serverNow }
     }
     if (res.status === 429) {
