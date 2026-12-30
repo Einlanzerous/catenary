@@ -5,6 +5,11 @@ package api
 // session, no expiry (CANT-47 section 3), so this route sits outside CallerID on
 // purpose and is registered only with the seams below.
 //
+// GET /device-media/{key} (CANT-463) is the same handler behind a second
+// question, who is asking: a live account's bearer first, then everything here.
+// It is the app's route on the public host, where /media is not exposed. Any
+// live account passes; room membership is not consulted (CANT-449 ruling 1).
+//
 // REFUSALS, in the order they are decided: 403 for a missing/bad kid or sig
 // (before any lookup, so an unsigned caller learns nothing about which keys
 // exist); 400 for a v that is not empty or "thumb"; 404 for a validly signed key
@@ -33,6 +38,20 @@ type MediaInfo struct {
 type MediaInfoFunc func(ctx context.Context, storageKey string) (MediaInfo, bool, error)
 
 const mediaCache = "private, max-age=31536000, immutable"
+
+// deviceMediaHandler refuses a caller with no live credential before the
+// signature is looked at, then serves what mediaHandler serves. The body is the
+// one the Dart client reads as Catenary's own 401.
+func deviceMediaHandler(d Deps) http.HandlerFunc {
+	serve := mediaHandler(d)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := d.Caller(r); !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "unauthorized"})
+			return
+		}
+		serve(w, r)
+	}
+}
 
 func mediaHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -1051,7 +1051,10 @@ func (v *Transcript) decode(b []byte, p string, side decodeSide) error {
 }
 
 type VoiceAttachment struct {
-	// Media URL. Opaque to the client; stable, not time-limited.
+	// Media URL; stable, not time-limited. This server serves it relative to its own
+	// origin under `/media/`. A client may rely on that path prefix only: it may replace
+	// `/media/` with `/device-media/` to fetch the same bytes with its access token, and
+	// may append `&v=thumb` to an image URL. Everything after the prefix is opaque.
 	URL        string     `json:"url"`
 	DurationMs DurationMs `json:"duration_ms"`
 	// Amplitude peaks 0–100, computed server-side ONCE and stored with the message.
@@ -1139,6 +1142,10 @@ func (v VoiceAttachment) MarshalJSON() ([]byte, error) {
 func (VoiceAttachment) isAttachment() {}
 
 type ImageAttachment struct {
+	// Media URL; stable, not time-limited. This server serves it relative to its own
+	// origin under `/media/`. A client may rely on that path prefix only: it may replace
+	// `/media/` with `/device-media/` to fetch the same bytes with its access token, and
+	// may append `&v=thumb` to an image URL. Everything after the prefix is opaque.
 	URL      string `json:"url"`
 	Filename string `json:"filename"`
 	// Stored intrinsic width. The client caps the rendered box at 340x400 from this ratio,
@@ -1247,8 +1254,8 @@ type LinkAttachment struct {
 	// Deprecated (CANT-331): no longer set by the server; cards made before CANT-331 may
 	// carry the page's og:site_name. Never the host a client shows: derive that from url.
 	SiteName *string `json:"site_name,omitempty"`
-	// A stable signed media URL for the card image, like ImageAttachment.url, with the
-	// same &v=thumb variant. Absent for a text-only card.
+	// A stable signed media URL for the card image, with the same form and client rules as
+	// ImageAttachment.url. Absent for a text-only card.
 	ImageURL *string `json:"image_url,omitempty"`
 	// Stored intrinsic width of the card image. Present together with image_height, or not
 	// at all.
