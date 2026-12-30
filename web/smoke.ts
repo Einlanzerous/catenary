@@ -1537,6 +1537,7 @@ async function main() {
     let revoked: string | null = null
     const patched: Array<{ id: string; body: Record<string, unknown> }> = []
     let revokedOthers = 0
+    let canAddDevice = false
     const scripted = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input)
       if (url.endsWith('/enroll')) {
@@ -1575,7 +1576,7 @@ async function main() {
       if (url.endsWith('/devices')) {
         const devices = rawDevices.map((d) => (d.id === revoked ? { ...d, revoked_at: new Date().toISOString() } : d))
         for (const d of devices) { const row = rawDevices.find((r) => r.id === d.id); if (row && d.revoked_at) row.revoked_at = d.revoked_at }
-        return new Response(JSON.stringify({ devices }), { status: 200 })
+        return new Response(JSON.stringify({ devices, ...(canAddDevice ? { can_add_device: true } : {}) }), { status: 200 })
       }
       return new Response('not found', { status: 404 })
     }) as typeof fetch
@@ -1628,7 +1629,16 @@ async function main() {
     check('and a fresh one is not', sessionsPage.split('UNUSED 30+ DAYS').length === 2)
     check('a device that never reported is dashes, not an error', sessionsPage.includes('— · — · LAST SEEN —') && !sessionsPage.includes('undefined') && !sessionsPage.includes('null'))
     check('the one bulk action says how many it hits', sessionsPage.includes('SIGN OUT EVERYWHERE ELSE') && sessionsPage.includes('Revokes the 3 other devices. This one stays signed in.'))
-    check('Add a device is text, with no control', sessionsPage.includes('Add a device') && sessionsPage.includes('Ask whoever runs this server for a new enrollment token, and paste it on the new device.') && !sessionsPage.includes('purser'))
+    // CANT-430, ACC-07: a server that does not offer it — the sentence, and no control.
+    const HINT = 'Ask whoever runs this server for a new enrollment token, and paste it on the new device.'
+    check('not offered: today’s hint and no control (ACC-07)', sessionsPage.includes(HINT) && !sessionsPage.includes('MAKE A LINK') && !sessionsPage.includes('purser'))
+    // ACC-06 and ACC-12, when it does.
+    canAddDevice = true
+    Object.assign(rawDevices[1], { added_by: DEVICE_LIVE })
+    await loadDevices()
+    const offeredPage = await render()
+    check('offered: the control replaces the hint (ACC-06)', offeredPage.includes('Add a device') && offeredPage.includes('MAKE A LINK') && !offeredPage.includes(HINT))
+    check('a device added from another says from which (ACC-12)', offeredPage.split('ADDED FROM ROSA PIXEL 8').length === 2)
     check('the current device can be signed out, and the others revoked', sessionsPage.includes('>SIGN OUT<') && sessionsPage.includes('>REVOKE<') && sessionsPage.includes('>RENAME<'))
     check('a live device is listed by name', sessionsPage.includes("Rosa Pixel 8"))
     check('and offers REVOKE', sessionsPage.includes('REVOKE'))

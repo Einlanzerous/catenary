@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { activeConversation, closeNew, closeSearch, openSearch, state } from '@/store'
 import AccountView from './components/AccountView.vue'
+import DeviceNotice from './components/DeviceNotice.vue'
 import NewConversation from './components/NewConversation.vue'
 import Rail from './components/Rail.vue'
 import SearchView from './components/SearchView.vue'
@@ -55,6 +56,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <div class="app" :class="{ 'rail-open': railOpen }">
     <Rail class="pane-rail" @reveal="railOpen = false" />
+    <!-- CANT-430: across the top of the main pane; below 900px, above the chat list. -->
+    <DeviceNotice class="pane-notice" @reveal="railOpen = false" />
     <SearchView v-if="state.view === 'search'" class="pane-main" />
     <AccountView v-else-if="state.view === 'account'" class="pane-main" />
     <NewConversation v-else-if="state.view === 'new'" class="pane-main" @close="closePicker" />
@@ -71,8 +74,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .app {
   display: grid;
   grid-template-columns: var(--rail-w) 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
+}
+
+/* The first row is the new-device notice and is empty otherwise. */
+.pane-rail {
+  grid-area: 1 / 1 / -1 / 2;
+}
+.pane-notice {
+  grid-area: 1 / 2;
+}
+.pane-main {
+  grid-area: 2 / 2;
 }
 
 .back-to-rail {
@@ -82,6 +97,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 @media (max-width: 900px) {
   .app {
     grid-template-columns: 1fr;
+  }
+
+  .pane-rail,
+  .pane-main {
+    grid-area: 2 / 1;
+  }
+  .pane-notice {
+    grid-area: 1 / 1;
+  }
+  .app:not(.rail-open) .pane-notice {
+    display: none;
   }
 
   .pane-rail {
