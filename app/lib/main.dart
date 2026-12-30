@@ -3,8 +3,9 @@
 // The app is two full-screen panes, the rail and the thread, as the narrow
 // canvas has it. On an enrolled device they read the store
 // (store/app_store.dart): the journal and the outbox, projected. The YOU tab
-// opens the token and state specimens, which is how a design change is looked
-// at on a device.
+// opens the account and its devices (account.dart); a long press on it opens
+// the token and state specimens, which is how a design change is looked at on
+// a device.
 //
 // A DEVICE THAT IS NOT ENROLLED SHOWS THE ENROLLMENT SCREEN (enroll.dart), and
 // nothing else. One that could not open what it keeps shows the failed-start
@@ -19,6 +20,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 
+import 'account.dart';
 import 'enroll.dart';
 import 'fixtures.dart';
 import 'new_conversation.dart';
@@ -302,9 +304,32 @@ class _ShellState extends State<_Shell> {
       onRetry: _onRetry,
       onReenroll: _onReenroll,
       onOpen: (c) => _openThread(store, c),
-      onYou: _openSpecimens,
+      onYou: () => _openAccount(store),
+      onYouHeld: _openSpecimens,
       onNew: () => _startConversation(context, store),
     );
+  }
+
+  /// The account screen over the rail (CANT-398). Signing this device out
+  /// goes back to the rail and on to the enrollment screen, as the web client
+  /// goes to its login form.
+  void _openAccount(AppStore store) {
+    final devices = store.accountDevices();
+    if (devices == null) return;
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (ctx) => AccountScreen(
+        devices: devices,
+        store: store,
+        owner: () => (name: store.myName, initials: store.myInitials, connection: store.connection),
+        clock: widget.clock,
+        onRetry: _onRetry,
+        onReenroll: _onReenroll,
+        onSignedOut: () {
+          Navigator.of(ctx).popUntil((r) => r.isFirst);
+          _reenroll();
+        },
+      ),
+    ));
   }
 
   /// Opens [c] over the rail and records it as open, so a cold start comes

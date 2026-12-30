@@ -42,7 +42,7 @@ final class ReadyTransport implements Transport {
   @override
   void stop() => inner.stop();
   @override
-  void Function() subscribe(void Function(TransportStatus s) fn) => inner.subscribe(fn);
+  void Function() subscribe(void Function(TransportStatus s) fn) => inner.subscribe((_) => fn(status()));
   @override
   Future<ServerAck> send(ClientSend f) => inner.send(f);
   @override
