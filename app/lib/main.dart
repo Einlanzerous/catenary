@@ -34,6 +34,7 @@ import 'store/enrollment.dart';
 import 'store/platform.dart';
 import 'theme.dart';
 import 'thread.dart';
+import 'widgets/picture.dart';
 
 /// The store is opened and started before the first frame: it reads two local
 /// files, and what the first frame shows depends on whether this device is
@@ -398,37 +399,40 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
   // and a cold start's first frame, which is no open at all, reports nothing.
   Widget _thread(AppStore store, ConversationView c, {int? open}) => ListenableBuilder(
         listenable: store,
-        builder: (_, _) => ThreadScreen(
-          conversation: store.conversation(c.id) ?? c,
-          connection: store.connection,
-          onShown: open == null
-              ? null
-              : (shown) {
-                  if (open == _opens) store.setThreadShown(shown);
-                },
-          onVisible: open == null
-              ? null
-              : (ids) {
-                  if (open == _opens) store.setVisible(ids);
-                },
-          onRetry: _onRetry,
-          onReenroll: _onReenroll,
-          onSend: (text) => store.send(c.id, text),
-          // Offered only while the outbox would take a file (its own predicate).
-          onPickImage: store.canAttach ? store.pickImage : null,
-          onPasteImages: store.canAttach ? store.pasteImages : null,
-          onDiscardPicked: store.releaseStaged,
-          onSendPicked: (text, image) => store.send(c.id, text, image: image),
-          // The held link chip and the card on the sent message (CANT-363).
-          onPreviewLink: store.previewLink,
-          onSendLinked: (text, preview) => store.send(c.id, text, link: preview),
-          onSendPickedLinked: (text, image, preview) => store.send(c.id, text, image: image, link: preview),
-          // REC is drawn disabled while the voice gate is off (store/voice.dart).
-          onStartRecording: store.canRecord ? store.startRecording : null,
-          onCancelRecording: store.cancelRecording,
-          onSendRecording: () => store.sendRecording(c.id),
-          onRetryMessage: store.retry,
-          onDiscardMessage: store.discard,
+        builder: (_, _) => Pictures(
+          source: store.pictureSource,
+          child: ThreadScreen(
+            conversation: store.conversation(c.id) ?? c,
+            connection: store.connection,
+            onShown: open == null
+                ? null
+                : (shown) {
+                    if (open == _opens) store.setThreadShown(shown);
+                  },
+            onVisible: open == null
+                ? null
+                : (ids) {
+                    if (open == _opens) store.setVisible(ids);
+                  },
+            onRetry: _onRetry,
+            onReenroll: _onReenroll,
+            onSend: (text) => store.send(c.id, text),
+            // Offered only while the outbox would take a file (its own predicate).
+            onPickImage: store.canAttach ? store.pickImage : null,
+            onPasteImages: store.canAttach ? store.pasteImages : null,
+            onDiscardPicked: store.releaseStaged,
+            onSendPicked: (text, image) => store.send(c.id, text, image: image),
+            // The held link chip and the card on the sent message (CANT-363).
+            onPreviewLink: store.previewLink,
+            onSendLinked: (text, preview) => store.send(c.id, text, link: preview),
+            onSendPickedLinked: (text, image, preview) => store.send(c.id, text, image: image, link: preview),
+            // REC is drawn disabled while the voice gate is off (store/voice.dart).
+            onStartRecording: store.canRecord ? store.startRecording : null,
+            onCancelRecording: store.cancelRecording,
+            onSendRecording: () => store.sendRecording(c.id),
+            onRetryMessage: store.retry,
+            onDiscardMessage: store.discard,
+          ),
         ),
       );
 

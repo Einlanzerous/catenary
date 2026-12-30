@@ -50,6 +50,7 @@ import 'enrollment.dart';
 import 'ensure_self.dart';
 import 'open_conversation.dart';
 import 'picture_cache.dart';
+import 'picture_source.dart';
 import 'pictures.dart';
 import 'session.dart';
 import 'start.dart';
@@ -514,6 +515,9 @@ final class AppStore extends ChangeNotifier {
   /// Which session's pictures these are, for an image cache's key: it changes
   /// with every session, so nothing decoded under one is found under another.
   Object? get pictureScope => _session?.pictures;
+
+  /// The four above, as the picture widgets take them.
+  late final PictureSource pictureSource = _StorePictures(this);
 
   void _askPicturesAgain() {
     if (_disposed) return;
@@ -1148,4 +1152,25 @@ final class AppStore extends ChangeNotifier {
     _pictureRetry.dispose();
     super.dispose();
   }
+}
+
+final class _StorePictures implements PictureSource {
+  _StorePictures(this._store);
+
+  final AppStore _store;
+
+  @override
+  bool holds(String url) => _store._session?.pictures.holds(url) ?? false;
+
+  @override
+  Future<PictureLoad> load(String url, {PictureProgress? onProgress}) => _store.loadPicture(url, onProgress: onProgress);
+
+  @override
+  Future<void> forget(String url) => _store.forgetPicture(url);
+
+  @override
+  Listenable get retry => _store.pictureRetry;
+
+  @override
+  Object? get scope => _store.pictureScope;
 }

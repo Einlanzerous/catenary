@@ -96,6 +96,9 @@ final class PictureCache {
 
   File _file(String name) => File('${_dir.path}/$name');
 
+  /// Whether [name] is kept, without reading it.
+  bool has(String name) => !_closed && _sizes.containsKey(name);
+
   Uint8List? read(String name) {
     if (_closed || !_sizes.containsKey(name)) return null;
     try {

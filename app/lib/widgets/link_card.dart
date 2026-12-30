@@ -35,6 +35,7 @@ import '../store/link.dart';
 import '../tokens.dart';
 import 'blurhash.dart';
 import 'glyph.dart';
+import 'picture.dart';
 
 /// The widest a card gets; in the narrow column it is the column.
 const double linkCardMaxWidth = 440;
@@ -54,8 +55,9 @@ class LinkCard extends StatefulWidget {
   /// another person's row and surface.base on your own.
   final Color ground;
 
-  /// The card image's bytes, once something can fetch them. Until it loads,
-  /// and if it never does, the blurhash stays.
+  /// The card image, for a caller that already has one. Null loads the card's
+  /// `image_url` through [Pictures] (CANT-466). Until it loads, and if it never
+  /// does, the blurhash stays.
   final ImageProvider? image;
 
   /// Opens the URL in the system browser.
@@ -209,19 +211,39 @@ class _LinkCardState extends State<LinkCard> {
         fit: StackFit.expand,
         children: [
           BlurhashFill(hash: link.placeholder!, fallback: t.surfaceRaised),
-          if (widget.image != null)
-            Image(
-              image: widget.image!,
-              fit: BoxFit.cover,
-              frameBuilder: (context, child, frame, sync) => AnimatedOpacity(
-                opacity: frame == null ? 0 : 1,
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.linear,
-                child: child,
-              ),
-              // A failed image leaves the blurhash: nothing collapses.
-              errorBuilder: (context, error, stack) => const SizedBox.shrink(),
-            ),
+          PictureBuilder(
+            url: widget.image == null ? link.imageUrl : null,
+            builder: (context, picture) {
+              final fetched = picture.image;
+              final image = widget.image ??
+                  (fetched == null
+                      ? null
+                      : coverSized(
+                          fetched,
+                          box: Size(width, height),
+                          width: link.imageWidth!,
+                          height: link.imageHeight!,
+                          devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+                        ));
+              if (image == null) return const SizedBox.shrink();
+              return Image(
+                image: image,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                frameBuilder: (context, child, frame, sync) => AnimatedOpacity(
+                  opacity: frame == null ? 0 : 1,
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.linear,
+                  child: child,
+                ),
+                // A failed image leaves the blurhash: nothing collapses.
+                errorBuilder: (context, error, stack) {
+                  if (fetched != null) picture.broken();
+                  return const SizedBox.shrink();
+                },
+              );
+            },
+          ),
         ],
       ),
     );
