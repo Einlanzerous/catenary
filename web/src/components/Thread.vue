@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isOutboxMessage, type RenderedMessage } from '@/client-types'
 import { dayLabel, sameDay } from '@/lib/format'
+import { followsArrival } from '@/readmark'
 import {
   activeConversation,
   activeLog,
   activeTail,
   conversationTitle,
   isSelf,
-  newCount,
   otherMember,
   persistNotice,
+  reportVisible,
+  setThreadFront,
+  setThreadShown,
   state,
   threadDragEnter,
   threadDragLeave,
   threadDragOver,
   threadDrop,
   threadDropActive,
+  threadRule,
   transportLabel,
   typingLabel,
 } from '@/store'
@@ -58,8 +62,9 @@ const otherDeactivated = computed(() => {
 
 /**
  * The two rules that break the run of messages: a date change, and the point
- * the reader had got to. The unread rule is placed from `firstUnreadSeq`
- * rather than from a count, so it lands correctly after a resync.
+ * the reader had got to. The unread rule is placed above a seq rather than at
+ * a count from the end, so it lands correctly after a resync, and it is held
+ * for the visit (CANT-454).
  *
  * After the log comes the outbox's tail (CANT-36): unacked entries, in the
  * order they were composed, never sorted in among the seqs — they have none.
@@ -69,7 +74,7 @@ const otherDeactivated = computed(() => {
 const rows = computed<(Row | DateRule | UnreadRule)[]>(() => {
   const out: (Row | DateRule | UnreadRule)[] = []
   const messages = [...activeLog.value, ...activeTail.value]
-  const firstUnread = conversation.value?.firstUnreadSeq
+  const unread = threadRule.value
   let unreadDrawn = false
 
   messages.forEach((message, i) => {
@@ -79,16 +84,8 @@ const rows = computed<(Row | DateRule | UnreadRule)[]>(() => {
       out.push({ kind: 'date', key: `d-${message.id}`, label: dayLabel(message.at) })
     }
 
-    if (
-      firstUnread !== undefined &&
-      !unreadDrawn &&
-      !isOutboxMessage(message) &&
-      message.seq >= firstUnread
-    ) {
-      const count = newCount(conversation.value)
-      if (count > 0) {
-        out.push({ kind: 'unread', key: `u-${message.id}`, label: `${count} NEW` })
-      }
+    if (unread && !unreadDrawn && !isOutboxMessage(message) && message.seq >= unread.before) {
+      out.push({ kind: 'unread', key: `u-${message.id}`, label: `${unread.count} NEW` })
       unreadDrawn = true
     }
 
@@ -102,15 +99,116 @@ const typing = computed(() => typingLabel(state.activeId))
 
 const scroller = ref<HTMLElement | null>(null)
 
+/* ── following, or holding your place (CANT-454) ───────────────────────── */
+
+/** At the bottom as of the last scroll. A viewport that changes size without
+ *  one (the composer growing, the pane coming back) leaves it as it was. */
+let atBottom = true
+let drawnConversation = ''
+let drawn = new Set<string>()
+
+function toBottom() {
+  const el = scroller.value
+  if (el) el.scrollTop = el.scrollHeight
+}
+
 watch(
-  () => [state.activeId, activeLog.value.length, activeTail.value.length],
-  async () => {
+  () => [state.activeId, activeLog.value, activeTail.value] as const,
+  async ([id]) => {
+    // Keyed by `clientId` where there is one, so your own send is one arrival
+    // and its ack is not a second.
+    const messages = [...activeLog.value, ...activeTail.value]
+    const arrived = messages.filter((m) => !drawn.has(m.clientId ?? m.id))
+    const opened = id !== drawnConversation
+    drawnConversation = id
+    drawn = new Set(messages.map((m) => m.clientId ?? m.id))
+    // A thread opens at the bottom.
+    if (!opened && (arrived.length === 0 || !followsArrival(atBottom, arrived, state.me))) return
+    atBottom = true
     await nextTick()
-    const el = scroller.value
-    if (el) el.scrollTop = el.scrollHeight
+    toBottom()
   },
   { immediate: true },
 )
+
+/* ── what is really on screen (CANT-454) ───────────────────────────────── */
+
+let frame = 0
+
+/** Report whether the pane is rendered, and which server messages have their
+ *  bottom edge inside it. */
+function measure() {
+  frame = 0
+  const el = scroller.value
+  const shown = !!el && el.clientHeight > 0
+  setThreadShown(shown)
+  if (!el || !shown) return
+  const box = el.getBoundingClientRect()
+  const seqs: number[] = []
+  for (const row of el.querySelectorAll<HTMLElement>('[data-seq]')) {
+    const bottom = row.getBoundingClientRect().bottom
+    if (bottom <= box.top) continue
+    // A pixel of grace for fractional layout.
+    if (bottom > box.bottom + 1) break
+    seqs.push(Number(row.dataset.seq))
+  }
+  reportVisible(state.activeId, seqs)
+}
+
+function measureSoon() {
+  if (!frame) frame = requestAnimationFrame(measure)
+}
+
+function onScroll() {
+  const el = scroller.value
+  if (el && el.clientHeight > 0) atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4
+  measureSoon()
+}
+
+const inFront = () => document.visibilityState === 'visible' && document.hasFocus()
+
+function onFront() {
+  measure()
+  setThreadFront(inFront())
+}
+
+/** Some browsers still report focus during `blur`, so it is not asked. */
+function onBlur() {
+  setThreadFront(false)
+}
+
+let resized: ResizeObserver | null = null
+let changed: MutationObserver | null = null
+
+onMounted(() => {
+  const el = scroller.value!
+  resized = new ResizeObserver(() => {
+    if (atBottom) toBottom()
+    measureSoon()
+  })
+  resized.observe(el)
+  changed = new MutationObserver(measureSoon)
+  changed.observe(el, { childList: true, subtree: true, attributes: true, characterData: true })
+  el.addEventListener('load', measureSoon, true)
+  document.addEventListener('visibilitychange', onFront)
+  window.addEventListener('focus', onFront)
+  window.addEventListener('pageshow', onFront)
+  window.addEventListener('blur', onBlur)
+  toBottom()
+  onFront()
+})
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame)
+  resized?.disconnect()
+  changed?.disconnect()
+  scroller.value?.removeEventListener('load', measureSoon, true)
+  document.removeEventListener('visibilitychange', onFront)
+  window.removeEventListener('focus', onFront)
+  window.removeEventListener('pageshow', onFront)
+  window.removeEventListener('blur', onBlur)
+  setThreadShown(false)
+})
 
 // Arriving from a search hit or a reply stub scrolls the source into view.
 watch(
@@ -164,7 +262,7 @@ watch(
     <ConnectionBanner />
 
     <div class="stream-box">
-    <div ref="scroller" class="stream scroll">
+    <div ref="scroller" class="stream scroll" @scroll.passive="onScroll">
       <template v-for="row in rows" :key="row.key">
         <div v-if="row.kind === 'date'" class="rule">
           <span class="rule-label">{{ row.label }}</span>
@@ -179,6 +277,7 @@ watch(
         <MessageRow
           v-else
           :data-message="row.message.id"
+          :data-seq="isOutboxMessage(row.message) ? undefined : row.message.seq"
           :message="row.message"
           :previous="row.previous"
           :member-count="conversation.memberCount"

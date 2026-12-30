@@ -9,6 +9,7 @@ dist-no-speech-test/
 *.local
 .DS_Store
 dist-rail-new-test/
+dist-readmark-test/
 dist-image-box-test/
 dist-upload/
 dist-upload-test/

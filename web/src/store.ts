@@ -34,6 +34,7 @@ import { webClientVersion } from '@/build-info'
 import { createEnsureSelf } from '@/ensure-self'
 import { createUploader } from '@/upload'
 import { countWords } from '@/lib/format'
+import { ReadMarks, unreadMessages, type NewRule } from '@/readmark'
 import { ONE_IMAGE_MESSAGE, dragCarriesFiles, precheckImage } from '@/attach'
 import {
   PREVIEW_GRACE_MS,
@@ -194,9 +195,9 @@ const state = reactive({
   /** Expansion is per-message and remembered per device, not synced. */
   expandedTranscripts: new Set<string>(),
 
-  /** Conversations read during this visit. Clearing the badge and keeping the
-   *  "N NEW" rule are two different things, so they are two different facts. */
-  read: new Set<string>(),
+  /** Whether the thread pane is rendered, as `Thread.vue` last measured it:
+   *  not replaced by the rail, account, search or a new conversation. */
+  threadShown: false,
 
   /** Who is typing, per conversation, in the order they started — the
    *  server's `typing` frame, verbatim (the order is normative). */
@@ -350,24 +351,79 @@ function byRecency(list: Conversation[]): Conversation[] {
   })
 }
 
+/* ── read positions (CANT-454) ──────────────────────────────────────────── */
+
+/** `ReadMarks` keeps plain maps; this moves whenever a badge or a rule may
+ *  have, so what draws them recomputes. */
+const readTick = ref(0)
+
+/** The rule itself is `@/readmark` over schema/vectors/read-mark.json; this is
+ *  what it is wired to here. `live` is null before a session and after one. */
+const readMarks = new ReadMarks({
+  held: (conversationId) => ({
+    record: state.conversations.find((c) => c.id === conversationId),
+    messages: state.messages.filter((m) => m.conversationId === conversationId),
+    me: state.me,
+  }),
+  link: () => live?.transport.status() ?? { ready: false, caughtUp: false, tokenRefused: false },
+  catchUp: () => live?.transport.catchUp(),
+  send: (conversationId, upToSeq) => {
+    if (!live) return
+    live.logger.info('read', { conversation_id: conversationId, up_to_seq: upToSeq })
+    live.transport.read({ type: 'read', conversationId, upToSeq })
+  },
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: (h) => globalThis.clearTimeout(h as ReturnType<typeof globalThis.setTimeout>),
+  changed: () => readTick.value++,
+})
+
+/* The screen seam: `Thread.vue` feeds it from the DOM, a test drives it. */
+
+export function setThreadShown(shown: boolean) {
+  state.threadShown = shown
+  readMarks.setShown(shown)
+}
+
+/** The document is visible and focused. */
+export function setThreadFront(front: boolean) {
+  readMarks.setFront(front)
+}
+
+/** The server messages of `conversationId` whose bottom edge is on screen. */
+export function reportVisible(conversationId: string, seqs: readonly number[]) {
+  readMarks.setVisible(conversationId, seqs)
+}
+
 /**
- * How many messages in this conversation the reader has not seen.
+ * How many messages in this conversation the server's record leaves unread.
  *
  * Own messages never count: you cannot have an unread message you sent. The
  * canvas makes this concrete — its thread shows "3 NEW" above a run of five
  * messages, three of them from other people.
  */
 export function newCount(c: Conversation): number {
-  if (c.firstUnreadSeq === undefined) return 0
-  return messagesFor(c.id).filter(
-    (m) => m.seq >= c.firstUnreadSeq! && m.authorId !== state.me,
-  ).length
+  return unreadMessages({ record: c, messages: messagesFor(c.id), me: state.me }).length
 }
 
-/** The rail badge: the same count, until the conversation has been opened. */
+/** The badge: the same count, less what this tab has marked read. */
 export function unreadCount(c: Conversation): number {
-  return state.read.has(c.id) ? 0 : newCount(c)
+  void readTick.value
+  return readMarks.badge(c.id)
 }
+
+/** The rail row's badge: none on the open row while its thread is displayed,
+ *  as the canvas draws it. */
+export function railBadge(c: Conversation): number {
+  return c.id === state.activeId && state.threadShown ? 0 : unreadCount(c)
+}
+
+/** The open thread's "N NEW" rule, held for the visit. */
+export const threadRule = computed<NewRule | null>(() => {
+  void readTick.value
+  const rule = readMarks.rule(state.activeId)
+  return rule && { ...rule }
+})
 
 export const user = (id: string) => state.users[id]
 
@@ -453,6 +509,9 @@ function writeOpenHash(id: string) {
 /** Every write to `activeId` goes through here, so the URL cannot disagree. */
 function setActive(id: string) {
   state.activeId = id
+  // A visit lasts until another conversation is chosen.
+  if (id) readMarks.open(id)
+  else readMarks.leave()
   writeOpenHash(id)
 }
 
@@ -466,9 +525,6 @@ export function select(id: string) {
   setActive(id)
   state.view = 'thread'
   state.composer.replyToId = null
-  // Reading clears the badge, but the "N NEW" rule stays put for this visit —
-  // losing your place the instant you arrive is the bug.
-  state.read.add(id)
 }
 
 export function setTheme(theme: Theme) {
@@ -985,6 +1041,7 @@ let downSince: number | null = null
  *  only beside a real `total`: "0 ROOMS PENDING" before a page has landed
  *  would be the same false claim a 0 / 0 is. */
 function showStatus(s: TransportStatus) {
+  readMarks.linkChanged()
   const now = Date.now()
   downSince = s.ready ? null : (downSince ?? now)
   const info = connectionInfo(s, {
@@ -1452,6 +1509,7 @@ export interface SessionSeams {
 
 interface LiveSession {
   transport: Transport
+  logger: Logger
   end(): void
 }
 
@@ -1513,7 +1571,7 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
     if (!firstStart) restoreId = ''
     setActive('')
     state.pendingOpenId = ''
-    state.read.clear()
+    readMarks.reset()
   }
   state.typing = {}
   downSince = null
@@ -1553,6 +1611,7 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
   const show = (next: Projection) => {
     projection = next
     showProjection(projection)
+    readMarks.heldChanged()
     showStatus(transport.status())
   }
   show(projectJournal(transport.snapshot()))
@@ -1575,7 +1634,10 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
     afterCreated: () => transport.catchUp(),
   })
   const offs = [
-    transport.onApply((applied) => show(projectApplied(projection, applied))),
+    transport.onApply((applied) => {
+      if (applied.wiped) readMarks.wipe()
+      show(projectApplied(projection, applied))
+    }),
     transport.subscribe(showStatus),
     transport.subscribe((s) => ensureSelf.observe(s)),
     transport.onTyping((f) => {
@@ -1584,6 +1646,7 @@ export async function startSession(seams: SessionSeams): Promise<boolean> {
   ]
   live = {
     transport,
+    logger,
     end() {
       clearInterval(ticker)
       for (const off of offs) off()
@@ -1610,14 +1673,13 @@ export function endSession() {
   sessionRun++
   live?.end()
   live = null
+  readMarks.linkChanged()
 }
 
 /**
  * Put a projection on screen, and — the first time there is anything to open
  * — open on the top of the rail, exactly as the old boot did with its fixed
- * Kitchen Table: the conversation you open with is, by definition, one you
- * are reading, so it carries no badge, and its "N NEW" rule stays put for the
- * visit.
+ * Kitchen Table. Opening marks nothing: that takes the screen (CANT-454).
  */
 function showProjection(p: Projection) {
   state.messages = p.messages
@@ -1636,14 +1698,12 @@ function showProjection(p: Projection) {
   if (restoreId && state.conversations.some((c) => c.id === restoreId)) {
     const id = restoreId
     restoreId = ''
-    state.read.add(id)
     setActive(id)
     return
   }
   if (!state.conversations.some((c) => c.id === state.activeId)) {
     const first = rooms.value[0] ?? directs.value[0]
     setActive(first?.id ?? '')
-    if (first) state.read.add(first.id)
   }
 }
 

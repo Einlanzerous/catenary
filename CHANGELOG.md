@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.0](https://github.com/Einlanzerous/catenary/compare/v0.32.0...v0.33.0) (2026-12-30)
+
+
+### Features
+
+* **api:** CANT-463 — GET /device-media, the app's signed-in door to media ([#341](https://github.com/Einlanzerous/catenary/issues/341)) ([3f69702](https://github.com/Einlanzerous/catenary/commit/3f6970267e15babdc5ce2773a6f65423187becbb))
+* **dart-client:** CANT-431 — add a device: the mint call and can_add_device ([#338](https://github.com/Einlanzerous/catenary/issues/338)) ([36f46a5](https://github.com/Einlanzerous/catenary/commit/36f46a57d5e80a2e46e1f771b997b0c0f6c3f5d3))
+* **dart-client:** CANT-455 — the read-mark rule, settling and the send bookkeeping ([#343](https://github.com/Einlanzerous/catenary/issues/343)) ([ea19f84](https://github.com/Einlanzerous/catenary/commit/ea19f84cd2363f82525164daf05fb508837bfc1c))
+* **schema:** CANT-452 — the read-mark table and the first_unread_seq contract ([#340](https://github.com/Einlanzerous/catenary/issues/340)) ([e676370](https://github.com/Einlanzerous/catenary/commit/e6763705ab556746546c2282d0a9baff79a72048))
+* **store:** CANT-471 — draw enrollment tokens without look-alike characters ([#342](https://github.com/Einlanzerous/catenary/issues/342)) ([4c1658a](https://github.com/Einlanzerous/catenary/commit/4c1658ac1152f0eb91b839afe0aac1fdda3adcc8))
+
 ## [0.32.0](https://github.com/Einlanzerous/catenary/compare/v0.31.0...v0.32.0) (2026-12-30)
 
 

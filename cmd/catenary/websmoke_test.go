@@ -131,6 +131,19 @@ func TestTheWebSmokeRendersTheCanvasFromALiveServer(t *testing.T) {
 		t.Fatalf("node %s against %s: %v — the assertions above say which", bundle, r.base, err)
 	}
 
+	// CANT-454: the bundle read Bergen Hill Co-op on screen, so the account's
+	// read position there is the head.
+	var readSeq, lastSeq int64
+	if err := r.pool.QueryRow(r.ctx, `
+		SELECT cm.read_seq, c.last_seq
+		  FROM conversation_members cm JOIN conversations c ON c.id = cm.conversation_id
+		 WHERE cm.user_id = $1 AND c.name = 'Bergen Hill Co-op'`, c.hollis).Scan(&readSeq, &lastSeq); err != nil {
+		t.Fatal(err)
+	}
+	if readSeq != lastSeq {
+		t.Errorf("read_seq in Bergen Hill Co-op is %d after the bundle read it, want the head %d", readSeq, lastSeq)
+	}
+
 	// CANT-271: the room the bundle created reaches a second member at her
 	// next catch-up — Nadia's /sync from the cursor she held before the run.
 	page := r.syncAfter(string(nadiaDevice.AccessToken), int64(nadiaBefore.LogSeq))
