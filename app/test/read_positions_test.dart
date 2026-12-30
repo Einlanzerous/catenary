@@ -17,6 +17,7 @@ import 'package:catenary/store/session.dart';
 import 'package:catenary/store/status.dart';
 import 'package:catenary/theme.dart';
 import 'package:catenary/thread.dart';
+import 'package:catenary/widgets/link_card.dart';
 import 'package:catenary_client/catenary_client.dart';
 import 'package:catenary_wire/catenary_wire.dart' as wire;
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'app_store_test.dart' show credential, status;
+import 'picture_source_fake.dart' show decoded, png;
 
 const me = '11111111-1111-4111-8111-111111111111';
 const them = '33333333-3333-4333-8333-333333333333';
@@ -32,7 +34,8 @@ const room = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 String idOf(int seq) => '${seq.toString().padLeft(8, '0')}-0000-4000-8000-000000000000';
 
-wire.Message message(int seq, {String author = them, String? text, String? clientId, DateTime? at}) => wire.Message(
+wire.Message message(int seq, {String author = them, String? text, String? clientId, DateTime? at, List<wire.Attachment> attachments = const []}) => wire.Message(
+      attachments: attachments,
       clientId: clientId,
       id: idOf(seq),
       seq: seq,
@@ -172,14 +175,14 @@ void main() {
   /// The app on the rail, over one room holding [count] messages of another's.
   /// [run] is how many messages in a row each author writes before the other
   /// takes over; 0 is one author throughout, so the whole log is one row.
-  Future<void> boot(WidgetTester tester, {int count = 3, int? firstUnread = 1, int run = 0}) async {
+  Future<void> boot(WidgetTester tester, {int count = 3, int? firstUnread = 1, int run = 0, MediaFetch? media, Map<int, List<wire.Attachment>> attached = const {}}) async {
     phone(tester);
     // The pulses hold still, so that a frame settles; routes still move.
     tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     lifecycle(tester, [AppLifecycleState.resumed]);
     transport = _Transport([record(head: count, firstUnread: firstUnread)], [
-      for (var i = 1; i <= count; i++) message(i, author: run > 0 && (i - 1) ~/ run % 2 == 1 ? other : them),
+      for (var i = 1; i <= count; i++) message(i, author: run > 0 && (i - 1) ~/ run % 2 == 1 ? other : them, attachments: attached[i] ?? const []),
     ]);
     await tester.runAsync(() async {
       final credentials = openCredentialStore(dir.path);
@@ -193,6 +196,7 @@ void main() {
           lifecycle: ManualLifecycle(),
           fetch: (_) async => const HttpAnswer(503, ''),
           transportFactory: (_) => transport,
+          mediaFetch: media,
         ),
         () => now(tester),
       );
@@ -527,6 +531,77 @@ void main() {
     scroll(tester).jumpTo(900);
     await tester.pumpAndSettle();
     expect(pill, findsNothing, reason: 'reached once is reached');
+    await end(tester);
+  });
+
+  testWidgets('a link card that loads while the reader is scrolled up moves nothing and changes no count', (tester) async {
+    wire.LinkAttachment card(int n) => wire.LinkAttachment(
+          url: 'https://a.example/$n',
+          title: 'Page $n',
+          imageUrl: '/media/c$n?kid=1&sig=s',
+          imageWidth: 120,
+          imageHeight: 80,
+          imagePlaceholder: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
+        );
+    final bytes = await png(tester, 120, 80);
+    final gate = Completer<void>();
+    final asked = <String>[];
+    await boot(
+      tester,
+      count: 200,
+      firstUnread: null,
+      run: 3,
+      attached: {
+        196: [card(196)],
+        197: [card(197)],
+      },
+      media: (x) async {
+        asked.add(x.url.path);
+        await gate.future;
+        return MediaAnswer(200, bytes, const {'content-type': 'image/png'});
+      },
+    );
+    await openRoom(tester);
+    scroll(tester).jumpTo(300);
+    await tester.pumpAndSettle();
+    transport.arrive([
+      message(201, attachments: [card(201)]),
+      message(202, author: other, attachments: [card(202)]),
+    ]);
+    await tester.pumpAndSettle();
+    expect(pillSays(2), findsOneWidget);
+    // One of each on screen, and one of each arrived below it.
+    expect(asked, containsAll([for (final n in ['c196', 'c197', 'c201', 'c202']) '/device-media/$n']));
+    final view = tester.getRect(log(tester));
+    final shown = [
+      for (var i = 200; i > 0; i--)
+        if (find.text('message number $i').evaluate().isNotEmpty && view.contains(tester.getCenter(find.text('message number $i')))) 'message number $i',
+    ];
+    expect(shown, isNotEmpty);
+    Map<String, double> tops() => {for (final text in shown) text: top(tester, text)};
+    final was = tops();
+    final pixels = scroll(tester).pixels;
+    final box = tester.getRect(pill);
+    final drawn = find.byType(Image, skipOffstage: false);
+    expect(drawn, findsNothing, reason: 'nothing has loaded yet');
+
+    gate.complete();
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+      expect(tops(), was, reason: 'no frame moves the thread');
+      expect(pillSays(2), findsOneWidget);
+    }
+    await decoded(tester);
+    final cards = find.byType(LinkCard, skipOffstage: false).evaluate().length;
+    final rects = [for (var i = 0; i < cards; i++) tester.getRect(find.byType(LinkCard, skipOffstage: false).at(i))];
+    expect(drawn.evaluate().length, cards, reason: 'every card laid out has its picture');
+    expect(rects.where(view.overlaps), isNotEmpty, reason: 'one loaded on screen');
+    expect(rects.where((r) => r.top >= view.bottom), isNotEmpty, reason: 'and one below it');
+    expect(tops(), was);
+    expect(scroll(tester).pixels, pixels);
+    expect(pillSays(2), findsOneWidget);
+    expect(tester.getRect(pill), box);
     await end(tester);
   });
 
