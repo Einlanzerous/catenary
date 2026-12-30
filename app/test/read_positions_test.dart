@@ -18,6 +18,7 @@ import 'package:catenary/store/status.dart';
 import 'package:catenary/theme.dart';
 import 'package:catenary/thread.dart';
 import 'package:catenary/widgets/link_card.dart';
+import 'package:catenary/widgets/photo.dart';
 import 'package:catenary_client/catenary_client.dart';
 import 'package:catenary_wire/catenary_wire.dart' as wire;
 import 'package:flutter/material.dart';
@@ -534,7 +535,8 @@ void main() {
     await end(tester);
   });
 
-  testWidgets('a link card that loads while the reader is scrolled up moves nothing and changes no count', (tester) async {
+  testWidgets('a photo or card that loads while the reader is scrolled up moves nothing and changes no count', (tester) async {
+    wire.ImageAttachment photo(int n) => wire.ImageAttachment(url: '/media/p$n?kid=1&sig=s', filename: 'IMG_$n.JPG', width: 120, height: 80, bytes: 5000);
     wire.LinkAttachment card(int n) => wire.LinkAttachment(
           url: 'https://a.example/$n',
           title: 'Page $n',
@@ -552,7 +554,7 @@ void main() {
       firstUnread: null,
       run: 3,
       attached: {
-        196: [card(196)],
+        196: [photo(196)],
         197: [card(197)],
       },
       media: (x) async {
@@ -565,13 +567,13 @@ void main() {
     scroll(tester).jumpTo(300);
     await tester.pumpAndSettle();
     transport.arrive([
-      message(201, attachments: [card(201)]),
-      message(202, author: other, attachments: [card(202)]),
+      message(201, attachments: [photo(201), card(202)]),
+      message(202, author: other),
     ]);
     await tester.pumpAndSettle();
     expect(pillSays(2), findsOneWidget);
-    // One of each on screen, and one of each arrived below it.
-    expect(asked, containsAll([for (final n in ['c196', 'c197', 'c201', 'c202']) '/device-media/$n']));
+    // One of each held, and one of each arrived below it.
+    expect(asked, containsAll([for (final n in ['p196', 'c197', 'p201', 'c202']) '/device-media/$n']));
     final view = tester.getRect(log(tester));
     final shown = [
       for (var i = 200; i > 0; i--)
@@ -593,11 +595,13 @@ void main() {
       expect(pillSays(2), findsOneWidget);
     }
     await decoded(tester);
-    final cards = find.byType(LinkCard, skipOffstage: false).evaluate().length;
-    final rects = [for (var i = 0; i < cards; i++) tester.getRect(find.byType(LinkCard, skipOffstage: false).at(i))];
-    expect(drawn.evaluate().length, cards, reason: 'every card laid out has its picture');
-    expect(rects.where(view.overlaps), isNotEmpty, reason: 'one loaded on screen');
-    expect(rects.where((r) => r.top >= view.bottom), isNotEmpty, reason: 'and one below it');
+    for (final kind in [ImageBlock, LinkCard]) {
+      final all = find.byType(kind, skipOffstage: false);
+      final rects = [for (var i = 0; i < all.evaluate().length; i++) tester.getRect(all.at(i))];
+      expect(find.descendant(of: all, matching: drawn), findsNWidgets(rects.length), reason: 'every $kind laid out has its picture');
+      expect(rects.where(view.overlaps), isNotEmpty, reason: 'one $kind loaded on screen');
+      expect(rects.where((r) => r.top >= view.bottom), isNotEmpty, reason: 'and one below it');
+    }
     expect(tops(), was);
     expect(scroll(tester).pixels, pixels);
     expect(pillSays(2), findsOneWidget);
