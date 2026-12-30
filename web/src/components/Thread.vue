@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isOutboxMessage, type RenderedMessage } from '@/client-types'
-import { dayLabel, sameDay } from '@/lib/format'
-import { followsArrival } from '@/readmark'
+import { clock, dayLabel, sameDay } from '@/lib/format'
+import { followsArrival, notReached } from '@/readmark'
 import {
   activeConversation,
   activeLog,
   activeTail,
   conversationTitle,
   isSelf,
+  jumpTo,
   otherMember,
   persistNotice,
   reportVisible,
+  returnTargetFor,
   setThreadFront,
   setThreadShown,
   state,
@@ -107,6 +109,40 @@ let atBottom = true
 let drawnConversation = ''
 let drawn = new Set<string>()
 
+/* ── what arrived below (CANT-474, frames NEW-01 and NEW-02) ───────────── */
+
+/** The furthest server seq this visit has had on screen or above it. */
+let reached = 0
+/** The messages from others past it: how many, and the first. */
+const below = ref<{ count: number; first: number } | null>(null)
+
+/** Taken only after a layout, in `measure`, so an arrival that is about to be
+ *  followed never draws the pill for a frame. */
+function countBelow() {
+  const log = activeLog.value.map((m) => ({ seq: m.seq!, authorId: m.authorId }))
+  const unreached = notReached(log, state.me, reached)
+  below.value = unreached.length ? { count: unreached.length, first: unreached[0].seq } : null
+}
+
+/** NEW-02: after a jump, BACK TO joins the pill's row and gives up its fill.
+ *  With nothing new it stays where it was, in the arrived message's head. */
+const floatingReturn = computed(() => {
+  const id = state.arrivedAt
+  if (!below.value || !id || !activeLog.value.some((m) => m.id === id)) return null
+  return returnTargetFor(id)
+})
+
+/** To the first message not yet reached, at the top of the pane, with no
+ *  motion. Focus moves to the thread, since the button may now be gone; the
+ *  thread is a tab stop of its own, as Firefox makes any scroller. */
+function goToFirstNew() {
+  const el = scroller.value
+  const row = el?.querySelector<HTMLElement>(`[data-seq="${below.value?.first}"]`)
+  if (!el || !row) return
+  el.focus({ preventScroll: true })
+  el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top
+}
+
 function toBottom() {
   const el = scroller.value
   if (el) el.scrollTop = el.scrollHeight
@@ -123,6 +159,11 @@ watch(
     drawnConversation = id
     drawn = new Set(messages.map((m) => m.clientId ?? m.id))
     // A thread opens at the bottom.
+    if (opened) {
+      // So everything held by then has been passed, wherever a jump goes next.
+      reached = activeLog.value.at(-1)?.seq ?? 0
+      below.value = null
+    }
     if (!opened && (arrived.length === 0 || !followsArrival(atBottom, arrived, state.me))) return
     atBottom = true
     await nextTick()
@@ -147,12 +188,14 @@ function measure() {
   const seqs: number[] = []
   for (const row of el.querySelectorAll<HTMLElement>('[data-seq]')) {
     const bottom = row.getBoundingClientRect().bottom
-    if (bottom <= box.top) continue
     // A pixel of grace for fractional layout.
     if (bottom > box.bottom + 1) break
-    seqs.push(Number(row.dataset.seq))
+    const seq = Number(row.dataset.seq)
+    reached = Math.max(reached, seq)
+    if (bottom > box.top) seqs.push(seq)
   }
   reportVisible(state.activeId, seqs)
+  countBelow()
 }
 
 function measureSoon() {
@@ -262,7 +305,7 @@ watch(
     <ConnectionBanner />
 
     <div class="stream-box">
-    <div ref="scroller" class="stream scroll" @scroll.passive="onScroll">
+    <div ref="scroller" class="stream scroll" tabindex="0" @scroll.passive="onScroll">
       <template v-for="row in rows" :key="row.key">
         <div v-if="row.kind === 'date'" class="rule">
           <span class="rule-label">{{ row.label }}</span>
@@ -281,6 +324,7 @@ watch(
           :message="row.message"
           :previous="row.previous"
           :member-count="conversation.memberCount"
+          :return-floats="!!floatingReturn"
         />
       </template>
 
@@ -303,6 +347,29 @@ watch(
         </div>
       </div>
     </div>
+
+      <!-- CANT-474, canvas 12 NEW-01 and NEW-02 (M-NEW-01, M-NEW-02 narrow):
+           shown only while something from somebody else is below the screen.
+           It appears and leaves in place: no transition and no motion. Only
+           the new-message pill is filled. -->
+      <div v-if="below" class="pills">
+        <button
+          v-if="floatingReturn"
+          type="button"
+          class="pill return-pill"
+          @click="jumpTo(floatingReturn.id)"
+        >
+          ↓ BACK TO {{ clock(floatingReturn.at) }}
+        </button>
+        <button
+          type="button"
+          class="pill new-pill"
+          :aria-label="`${below.count} new ${below.count === 1 ? 'message' : 'messages'} below, go to the first`"
+          @click="goToFirstNew"
+        >
+          ↓ {{ below.count }} NEW
+        </button>
+      </div>
 
       <!-- CANT-355, canvas 08 ATT-05: shown while a file drag is over the pane.
            Outline text.meta and a surface.raised fill at low opacity, so the
@@ -403,6 +470,41 @@ watch(
   flex: 1 1 0;
   min-height: 0;
   padding: 10px 0 0;
+}
+/* The pane clips an outline drawn outside the stream, so it is drawn inside. */
+.stream:focus-visible {
+  outline-offset: -1px;
+}
+
+/* NEW-01: one row, 12px above the composer, over the thread. */
+.pills {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  display: flex;
+  justify-content: center;
+  gap: var(--s2);
+  pointer-events: none;
+}
+.pill {
+  pointer-events: auto;
+  font: var(--type-label);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+}
+.new-pill {
+  padding: 7px 14px;
+  font-weight: 500;
+  color: var(--on-accent);
+  background: var(--accent-wire);
+}
+.return-pill {
+  padding: 6px 14px;
+  color: var(--accent-wire);
+  background: var(--surface-rail);
+  border: 1px solid var(--line-edge);
 }
 
 /* ATT-05: inset 12px 24px, 1px text.meta outline. The fill is local to this
@@ -532,6 +634,12 @@ watch(
   }
   .persist-notice {
     padding: 0 var(--s4);
+  }
+  /* M-NEW: 44px tall, both of them. */
+  .pill {
+    height: 44px;
+    padding: 0 var(--s4);
+    font-weight: 500;
   }
   .head {
     padding: 0 var(--s4);

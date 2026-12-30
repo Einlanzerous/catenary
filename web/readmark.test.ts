@@ -13,6 +13,7 @@ import { resolve } from 'node:path'
 import {
   ReadMarks,
   followsArrival,
+  notReached,
   type LinkState,
   type NewRule,
   type ReadMessage,
@@ -265,4 +266,17 @@ test('follow or hold', () => {
   assert.equal(followsArrival(false, theirs, ME), false, "somebody else's, not at the bottom: held")
   assert.equal(followsArrival(true, theirs, ME), true, 'at the bottom: followed')
   assert.equal(followsArrival(false, [{ authorId: ME }], ME), true, 'your own: followed')
+})
+
+test('the pill counts the messages from others past the furthest one reached, in order (CANT-474)', () => {
+  const log = [
+    { seq: 3, authorId: ANN },
+    { seq: 1, authorId: ANN },
+    { seq: 2, authorId: ME },
+    { seq: 4, authorId: ME },
+    { seq: 5, authorId: ANN },
+  ]
+  assert.deepEqual(notReached(log, ME, 1).map((m) => m.seq), [3, 5], 'your own are not counted')
+  assert.deepEqual(notReached(log, ME, 3).map((m) => m.seq), [5], 'it goes down as they are reached')
+  assert.deepEqual(notReached(log, ME, 5), [], 'and is gone at the bottom')
 })
