@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.34.0](https://github.com/Einlanzerous/catenary/compare/v0.33.0...v0.34.0) (2026-12-30)
+
+
+### Features
+
+* **app:** CANT-398 — account screen, device sheet and rename screen ([#347](https://github.com/Einlanzerous/catenary/issues/347)) ([86bdca0](https://github.com/Einlanzerous/catenary/commit/86bdca002ca7e6dd6f8c603451b5f999d3640003))
+* **app:** CANT-475 — a "↓ N NEW" pill for what arrived below a scrolled-up reader ([#356](https://github.com/Einlanzerous/catenary/issues/356)) ([337758c](https://github.com/Einlanzerous/catenary/commit/337758c04bec88df34f817cd6cbec0ccf90c4a39))
+* **dart-client:** CANT-465 — fetch media with the app's credential, cache it, erase it ([#352](https://github.com/Einlanzerous/catenary/issues/352)) ([19988ab](https://github.com/Einlanzerous/catenary/commit/19988abf2cb2af8d5342374be965f49be198505b))
+* **web:** CANT-430 — add a device, the added-from line, and a pasted link at sign-in ([#346](https://github.com/Einlanzerous/catenary/issues/346)) ([2cb41cb](https://github.com/Einlanzerous/catenary/commit/2cb41cb6ff95853df0ea0bc58db0087605e5122d))
+* **web:** CANT-474 — a "↓ N NEW" pill for what arrived below a scrolled-up reader ([#351](https://github.com/Einlanzerous/catenary/issues/351)) ([b0a3bfe](https://github.com/Einlanzerous/catenary/commit/b0a3bfe908fcf0650f17ce091ce60c515423d3ae))
+
+
+### Bug Fixes
+
+* **app:** CANT-456 — send read positions, fix the badge, hold your place ([#349](https://github.com/Einlanzerous/catenary/issues/349)) ([9cc0803](https://github.com/Einlanzerous/catenary/commit/9cc0803ce3f5e1a3683cc587f46b894fa1d5beb5))
+* **app:** CANT-480 — keep the accent bar on the conversation just left ([#350](https://github.com/Einlanzerous/catenary/issues/350)) ([cd5368a](https://github.com/Einlanzerous/catenary/commit/cd5368a1fdbfd97804c47e911a96d605f17fde3c))
+* **web:** CANT-454 — send read positions, fix the badge, hold your place ([#344](https://github.com/Einlanzerous/catenary/issues/344)) ([df4cc77](https://github.com/Einlanzerous/catenary/commit/df4cc770844ce8714a0b25a5b845271979542888))
+* **web:** CANT-481 — scroll to the message a jump was made for ([#353](https://github.com/Einlanzerous/catenary/issues/353)) ([8a04c5c](https://github.com/Einlanzerous/catenary/commit/8a04c5c0579aaebf37fbde40fe07e6dd77fad357))
+
 ## [0.33.0](https://github.com/Einlanzerous/catenary/compare/v0.32.0...v0.33.0) (2026-12-30)
 
 
