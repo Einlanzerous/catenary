@@ -43,6 +43,13 @@ final class SessionPictures {
   final PictureCache? _cache;
   var _closed = false;
 
+  /// Whether [servedUrl]'s picture is on the device.
+  bool holds(String servedUrl, {bool thumb = false}) {
+    final ref = _fetcher.ref(servedUrl, thumb: thumb);
+    final name = ref == null ? null : pictureFileName(ref.key, thumb: thumb);
+    return name != null && (_cache?.has(name) ?? false);
+  }
+
   /// [servedUrl] is the wire's own, `/media/...`. A picture held is returned
   /// with no request.
   Future<PictureLoad> load(String servedUrl, {bool thumb = false, PictureProgress? onProgress}) async {
