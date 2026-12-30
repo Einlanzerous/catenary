@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.0](https://github.com/Einlanzerous/catenary/compare/v0.34.0...v0.35.0) (2026-12-30)
+
+
+### Features
+
+* **app:** CANT-466 — load link-card images ([#354](https://github.com/Einlanzerous/catenary/issues/354)) ([206947a](https://github.com/Einlanzerous/catenary/commit/206947afb6b950e0f0cd8d8cd77ab39376db44c5))
+* **app:** CANT-467 — load photos in messages ([#355](https://github.com/Einlanzerous/catenary/issues/355)) ([8e6369a](https://github.com/Einlanzerous/catenary/commit/8e6369a9df2257f6c86086d6781cf899d96d10be))
+
 ## [0.34.0](https://github.com/Einlanzerous/catenary/compare/v0.33.0...v0.34.0) (2026-12-30)
 
 
