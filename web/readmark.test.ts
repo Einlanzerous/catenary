@@ -174,6 +174,67 @@ function run(c: Case) {
 test('the table holds cases', () => assert.ok(table.cases.length >= 36, `${table.cases.length}`))
 for (const c of table.cases) test(`read-mark: ${c.name}`, () => run(c))
 
+/* ── what no row of the table covers ───────────────────────────────────── */
+
+/** A settled visit, a catch-up it did not ask for, and a page inside it that
+ *  fills a hole and so advances the mark. */
+function advancedByAPage(sessionLost: boolean): Case {
+  const record = { first_unread_seq: 8, head_seq: 12 }
+  const lost: Step[] = sessionLost ? [{ at: 4000, ready: false }, { at: 4000, ready: true }] : []
+  return {
+    name: 'advanced by a page',
+    given: { ready: true, ...record, messages: [8, 9, 11, 12].map((seq) => ({ seq, by: 'ann' })) },
+    steps: [
+      { at: 0, open: true },
+      { at: 100, caught_up: true },
+      { at: 100, visible: [11, 12] },
+      { at: 4000, catching_up: true },
+      { at: 4000, page: { ...record, messages: [{ seq: 10, by: 'ann' }] } },
+      ...lost,
+      { at: 4000, caught_up: true },
+      { at: 10000, expect: { badge: 0, rule: { before: 8, count: sessionLost ? 5 : 4 }, sent: sessionLost ? [9, 12, 12] : [9, 12] } },
+    ],
+  }
+}
+
+test('a mark a page of one catch-up advanced, already sent, is not sent again', () => run(advancedByAPage(false)))
+test('unless the session it went on was lost', () => run(advancedByAPage(true)))
+
+test('no read for any conversation while the open visit is not settled', () => {
+  let clock = 0
+  let caughtUp = true
+  let due: (() => void) | null = null
+  const sent: string[] = []
+  const marks = new ReadMarks({
+    held: () => ({ record: { firstUnreadSeq: 1, headSeq: 1 }, messages: [{ seq: 1, authorId: 'ann' }], me: 'me' }),
+    link: () => ({ ready: true, caughtUp, tokenRefused: false }),
+    catchUp: () => (caughtUp = false),
+    send: (id) => sent.push(id),
+    now: () => clock,
+    setTimeout: (fn) => (due = fn),
+    clearTimeout: () => {},
+    changed: () => {},
+  })
+  const complete = () => {
+    caughtUp = true
+    marks.linkChanged()
+  }
+  marks.linkChanged()
+  marks.setShown(true)
+  marks.setFront(true)
+  marks.open('a')
+  marks.setVisible('a', [1])
+  clock = 1000
+  due!() // seen while settling: recorded, not sent
+  marks.setFront(false)
+  marks.open('b') // not in front: it asks for nothing and stays unsettled
+  complete()
+  assert.deepEqual(sent, [], "a's mark waits for the open visit")
+  marks.setFront(true)
+  complete()
+  assert.deepEqual(sent, ['a'])
+})
+
 /* ── the store's half ──────────────────────────────────────────────────── */
 
 const ME = '00000000-0000-4000-8000-00000000000a'

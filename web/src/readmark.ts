@@ -111,6 +111,8 @@ export class ReadMarks {
   private high = new Map<string, number>()
   private lastSent = new Map<string, number>()
   private heldBack = new Map<string, unknown>()
+  /** The value a `read` has already carried during the catch-up now in flight. */
+  private sentInCatchUp = new Map<string, number>()
   private visit: Visit | null = null
   private visible = new Set<number>()
   private shown = false
@@ -177,6 +179,8 @@ export class ReadMarks {
     const { ready } = this.host.link()
     const becameReady = ready && !this.wasReady
     this.wasReady = ready
+    // What went on a session since lost may never have arrived.
+    if (!ready || becameReady) this.sentInCatchUp.clear()
     if (this.visit) {
       if (becameReady) this.unsettle()
       else if (this.visit.owed && !this.host.link().tokenRefused) this.ask()
@@ -201,6 +205,7 @@ export class ReadMarks {
     for (const id of [...this.heldBack.keys()]) this.cancelHeldBack(id)
     this.high.clear()
     this.lastSent.clear()
+    this.sentInCatchUp.clear()
     this.stopDwell()
     if (this.visit) {
       this.visit.seen = 0
@@ -334,22 +339,26 @@ export class ReadMarks {
     if (v.settled) this.request(v.id)
   }
 
-  /** Rule 7: the server evidently does not hold these. */
+  /** Rule 7: the server evidently does not hold these. One completed catch-up
+   *  sends a mark once, so not again where a page of it advanced the mark in a
+   *  settled visit, which sent it at once. */
   private resend(): void {
     for (const [id, mark] of this.high) {
       const first = firstUnread(this.host.held(id))
-      if (first !== undefined && first <= mark) this.request(id)
+      if (first !== undefined && first <= mark && this.sentInCatchUp.get(id) !== mark) this.request(id)
     }
+    this.sentInCatchUp.clear()
   }
 
-  private maySend(conversationId: string): boolean {
-    if (!this.host.link().ready) return false
-    return this.visit?.id !== conversationId || this.visit.settled
+  /** Rule 6: nothing with no session ready, or while the open visit is not
+   *  settled, whichever conversation the mark is for. */
+  private maySend(): boolean {
+    return this.host.link().ready && (this.visit?.settled ?? true)
   }
 
   /** Rule 6: at most one `read` per conversation per interval, newest only. */
   private request(conversationId: string): void {
-    if (!this.maySend(conversationId) || this.heldBack.has(conversationId)) return
+    if (!this.maySend() || this.heldBack.has(conversationId)) return
     const last = this.lastSent.get(conversationId)
     const wait = last === undefined ? 0 : last + SEND_INTERVAL_MS - this.host.now()
     if (wait <= 0) return this.transmit(conversationId)
@@ -357,7 +366,7 @@ export class ReadMarks {
       conversationId,
       this.host.setTimeout(() => {
         this.heldBack.delete(conversationId)
-        if (this.maySend(conversationId)) this.transmit(conversationId)
+        if (this.maySend()) this.transmit(conversationId)
       }, wait),
     )
   }
@@ -366,6 +375,7 @@ export class ReadMarks {
     const mark = this.high.get(conversationId)
     if (mark === undefined) return
     this.lastSent.set(conversationId, this.host.now())
+    if (!this.host.link().caughtUp) this.sentInCatchUp.set(conversationId, mark)
     this.host.send(conversationId, mark)
   }
 
