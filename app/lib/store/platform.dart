@@ -4,17 +4,20 @@
 // instead and never touches this file.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:catenary_client/catenary_client.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import 'app_store.dart';
 import 'attach.dart';
+import 'devices.dart';
 import 'push.dart';
 import 'session.dart';
 import 'voice.dart';
@@ -158,11 +161,27 @@ bool deviceOnScreen() => switch (WidgetsBinding.instance.lifecycleState) {
       _ => true,
     };
 
+/// The installed app's version name (`0.33.0`), or null when the platform
+/// will not say. A release's is its tag's (mobile-release.yml).
+Future<String?> appVersion() async {
+  try {
+    return (await PackageInfo.fromPlatform()).version;
+  } on Object {
+    return null;
+  }
+}
+
 /// The store over this device's own seams: its support directory, its network
 /// and lifecycle signals, and `debugPrint` for the log. Not started.
 Future<AppStore> deviceStore() async {
   final store = AppStore(
-    SessionSeams(directory: await supportDirectory(), lifecycle: FlutterLifecycle(), logger: const DebugLogger(), onScreen: deviceOnScreen),
+    SessionSeams(
+      directory: await supportDirectory(),
+      lifecycle: FlutterLifecycle(),
+      logger: const DebugLogger(),
+      onScreen: deviceOnScreen,
+      selfReport: selfReportFor(Platform.operatingSystem, await appVersion()),
+    ),
     systemClock,
     wipeJournalFile,
     devicePickImage,

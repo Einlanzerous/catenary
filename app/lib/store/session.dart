@@ -28,6 +28,7 @@
 import 'package:catenary_client/catenary_client.dart';
 
 import 'address.dart';
+import 'devices.dart';
 
 /// `catenary.db` holds the journal and, in its own table, the credential;
 /// `catenary-outbox.db` is the outbox's alone, beside it and not in it
@@ -49,6 +50,7 @@ final class SessionSeams {
     this.logger,
     this.transportFactory = createTransport,
     this.onScreen = _onScreen,
+    this.selfReport,
   });
 
   static bool _onScreen() => true;
@@ -73,6 +75,10 @@ final class SessionSeams {
   /// Whether the app is on screen now; [lifecycle] reports only the changes.
   /// Default: it is.
   final bool Function() onScreen;
+
+  /// What this install reports about itself once a session is up (CANT-398).
+  /// Default: nothing is reported.
+  final DeviceSelfReport? selfReport;
 }
 
 /// What [startSession] found.
@@ -103,6 +109,7 @@ final class Session {
     required this.conversations,
     required this.linkPreviews,
     required this.push,
+    required this.devices,
     required this._close,
   });
 
@@ -126,6 +133,9 @@ final class Session {
 
   /// `PUT /push-token`, over the same refreshing credential (CANT-52).
   final PushApi push;
+
+  /// The account's device calls (CANT-397), over the same credential.
+  final DevicesApi devices;
   final void Function() _close;
   var _ended = false;
 
@@ -241,6 +251,7 @@ Future<SessionStart> startSession(SessionSeams seams, {Session? replacing, void 
     conversations: ConversationsApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
     linkPreviews: LinkPreviewApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
     push: PushApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
+    devices: DevicesApi(baseUrl: address, credential: refreshing, fetch: seams.fetch),
     close: () {
       transport.stop();
       outbox.close();

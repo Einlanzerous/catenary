@@ -40,6 +40,7 @@ import 'address.dart';
 import 'attach.dart';
 import 'connection.dart';
 import 'conversation.dart';
+import 'devices.dart';
 import 'enrollment.dart';
 import 'ensure_self.dart';
 import 'open_conversation.dart';
@@ -458,6 +459,17 @@ final class AppStore extends ChangeNotifier {
     return user == null ? '' : user.initials ?? initials(user.name);
   }
 
+  /// The enrolled person's display name, or empty until their own `User`
+  /// record is held.
+  String get myName => _projection.users[_session?.credential.userId]?.name ?? '';
+
+  /// The account screen's device list, over this session's credential. One per
+  /// visit, which the screen disposes of. Null without a session.
+  AccountDevices? accountDevices() {
+    final session = _session;
+    return session == null ? null : AccountDevices(session.devices, session.credential.deviceId);
+  }
+
   /// Reads the address and the credential and, with both, starts a session and
   /// projects it. Completes true when one is running and false otherwise:
   /// when this device is not enrolled, in which case nothing was constructed,
@@ -523,6 +535,11 @@ final class AppStore extends ChangeNotifier {
         if (_session == session && !_disposed) transport.catchUp();
       },
     );
+    // THE DEVICE SAYS WHAT IT IS, once per session (CANT-365 ruling 2), so an
+    // upgrade changes its row. Sent on the first `ready`, so a launch with no
+    // network reports when it gets one. Nobody asked for it: a failure is
+    // quiet, and the next launch reports again.
+    var report = _seams.selfReport;
     _offs = [
       transport.onApply((applied) {
         _projection = projectApplied(_projection, applied);
@@ -530,6 +547,11 @@ final class AppStore extends ChangeNotifier {
       }),
       transport.subscribe((s) {
         ensure.observe(ready: s.ready, caughtUp: s.caughtUp);
+        final self = report;
+        if (self != null && s.ready) {
+          report = null;
+          unawaited(session.devices.report(session.credential.deviceId, kind: self.kind, client: self.client));
+        }
         _showStatus();
       }),
       // The server's list, verbatim: the order is the order they started.

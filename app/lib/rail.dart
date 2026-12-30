@@ -38,6 +38,7 @@ class RailScreen extends StatelessWidget {
     this.onRetry,
     this.onReenroll,
     this.onYou,
+    this.onYouHeld,
     this.onNew,
   });
 
@@ -54,6 +55,10 @@ class RailScreen extends StatelessWidget {
   final VoidCallback? onRetry;
   final VoidCallback? onReenroll;
   final VoidCallback? onYou;
+
+  /// A long press on YOU: the token and state specimens, where YOU itself
+  /// opens the account (CANT-398).
+  final VoidCallback? onYouHeld;
 
   /// The new-conversation control (CANT-273). Absent on the fixture rail,
   /// which has no server to ask.
@@ -117,7 +122,7 @@ class RailScreen extends StatelessWidget {
                 ],
               ),
             ),
-            _TabBar(onYou: onYou),
+            _TabBar(onYou: onYou, onYouHeld: onYouHeld),
           ],
         ),
       ),
@@ -307,17 +312,19 @@ class _Marker extends StatelessWidget {
 /// SEARCH is drawn and inert — search is not built in this epic, and a tab
 /// that looked live would be a claim.
 class _TabBar extends StatelessWidget {
-  const _TabBar({this.onYou});
+  const _TabBar({this.onYou, this.onYouHeld});
 
   final VoidCallback? onYou;
+  final VoidCallback? onYouHeld;
 
   @override
   Widget build(BuildContext context) {
     final t = CatenaryTokens.of(context);
-    Widget tab(String label, {bool active = false, bool built = true, VoidCallback? onTap}) => Expanded(
+    Widget tab(String label, {bool active = false, bool built = true, VoidCallback? onTap, VoidCallback? onLongPress}) => Expanded(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
+            onLongPress: onLongPress,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -349,7 +356,7 @@ class _TabBar extends StatelessWidget {
         children: [
           tab('CHATS', active: true),
           tab('SEARCH', built: false),
-          tab('YOU', onTap: onYou),
+          tab('YOU', onTap: onYou, onLongPress: onYouHeld),
         ],
       ),
     );
