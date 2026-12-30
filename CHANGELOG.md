@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.32.0](https://github.com/Einlanzerous/catenary/compare/v0.31.0...v0.32.0) (2026-12-30)
+
+
+### Features
+
+* **api:** CANT-428 — add a device: POST /devices/enrollment ([#336](https://github.com/Einlanzerous/catenary/issues/336)) ([dcfb9bc](https://github.com/Einlanzerous/catenary/commit/dcfb9bc886d96a8e737baa2440dbfed78cea8128))
+
+
+### Bug Fixes
+
+* **web:** CANT-424 — say how someone already on Catenary gets another device ([#335](https://github.com/Einlanzerous/catenary/issues/335)) ([ba849e9](https://github.com/Einlanzerous/catenary/commit/ba849e96970ff437249f8784ff4961c0a4187b57))
+
 ## [0.31.0](https://github.com/Einlanzerous/catenary/compare/v0.30.1...v0.31.0) (2026-12-29)
 
 
