@@ -581,7 +581,6 @@ async function c5(_f: Faults) {
   await useOutbox({ store: new MemoryOutboxStore(), transport, storage: null })
   select(CONV)
   const kitchen = state.conversations.find((c) => c.id === CONV)!
-  state.read.delete(CONV)
   const before = { log: activeMessages.value.length, n: newCount(kitchen), u: unreadCount(kitchen) }
   const same = (at: string) => {
     assert.equal(activeMessages.value.length, before.log, `${at}: messagesFor() is unchanged`)

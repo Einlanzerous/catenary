@@ -8,9 +8,9 @@ import {
   isMine,
   isSelf,
   lastMessageOf,
+  railBadge,
   select,
   state,
-  unreadCount,
   user,
   voiceOf,
 } from '@/store'
@@ -22,7 +22,7 @@ const active = computed(() => state.activeId === props.conversation.id)
  *  (CANT-141) — see conversationTitle's own doc. */
 const title = computed(() => conversationTitle(props.conversation))
 const last = computed(() => lastMessageOf(props.conversation.id))
-const unread = computed(() => unreadCount(props.conversation))
+const unread = computed(() => railBadge(props.conversation))
 
 /** The rail's own row anatomy is identical for rooms and DMs. */
 const preview = computed(() => {
