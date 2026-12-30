@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'seams.dart';
 
@@ -117,6 +118,71 @@ Future<HttpAnswer> ioUploadFetch(UploadExchange exchange) async {
   res.headers.forEach((name, values) => headers[name.toLowerCase()] = values.join(', '));
   return HttpAnswer(res.statusCode, text, headers);
 }
+
+/// One media GET through the shared `dart:io` `HttpClient`.
+///
+/// `followRedirects` IS OFF. `dart:io` follows by default and copies request
+/// headers to the next hop, which would hand the bearer to whatever host a
+/// `Location` named.
+Future<MediaAnswer> ioMediaFetch(MediaExchange exchange) async {
+  final client = _sharedClient ??= HttpClient();
+  var aborted = false;
+  HttpClientRequest? request;
+  StreamSubscription<List<int>>? body;
+  final done = Completer<void>();
+  unawaited(exchange.abort.then((_) {
+    aborted = true;
+    request?.abort();
+    body?.cancel().ignore();
+    if (body != null && !done.isCompleted) done.completeError(const HttpException('aborted'));
+  }));
+  final req = request = await client.openUrl('GET', exchange.url);
+  if (aborted) {
+    req.abort();
+    throw const HttpException('aborted before the request was sent');
+  }
+  req.followRedirects = false;
+  exchange.headers.forEach(req.headers.set);
+  final res = await req.close();
+  final headers = <String, String>{};
+  res.headers.forEach((name, values) => headers[name.toLowerCase()] = values.join(', '));
+
+  final ok = res.statusCode == 200;
+  // A compressed body's declared length is not the length that is counted.
+  final total = res.contentLength >= 0 && res.compressionState != HttpClientResponseCompressionState.decompressed ? res.contentLength : null;
+  final cap = ok ? exchange.maxBytes : _refusalBytes;
+  final bytes = BytesBuilder(copy: false);
+  body = res.listen(
+    (chunk) {
+      if (done.isCompleted) return;
+      if (bytes.length + chunk.length > cap) {
+        // A refusal is read for its code, which is at the front; a picture
+        // that is too long is nothing.
+        ok ? done.completeError(const MediaTooLarge()) : done.complete();
+        body?.cancel().ignore();
+        return;
+      }
+      bytes.add(chunk);
+      if (ok) exchange.onProgress?.call(bytes.length, total);
+    },
+    onError: (Object e) {
+      if (!done.isCompleted) done.completeError(e);
+    },
+    onDone: () {
+      if (!done.isCompleted) done.complete();
+    },
+    cancelOnError: true,
+  );
+  if (aborted) {
+    body.cancel().ignore();
+    throw const HttpException('aborted');
+  }
+  await done.future;
+  return MediaAnswer(res.statusCode, bytes.takeBytes(), headers);
+}
+
+/// The most of a refusal's body that is kept.
+const _refusalBytes = 64 * 1024;
 
 /// Structured log lines on stderr, one JSON object each. Never stdout: a
 /// driver's stdout is its protocol.
