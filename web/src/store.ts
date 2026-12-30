@@ -206,6 +206,9 @@ const state = reactive({
   query: '',
   /** The message a search result or reply stub jumped to; drives the wash. */
   arrivedAt: null as string | null,
+  /** A jump the thread has yet to scroll to (CANT-481). The thread takes it
+   *  once; `arrivedAt` is the wash, which lasts longer. */
+  landing: null as string | null,
 })
 
 /* ── derived ───────────────────────────────────────────────────────────── */
@@ -1331,6 +1334,8 @@ export function returnTargetFor(messageId: string) {
   return last && last.id !== messageId ? last : null
 }
 
+let washTimer: ReturnType<typeof setTimeout> | undefined
+
 /** Jump to a message from search or a reply stub, and play the arrival wash. */
 export function jumpTo(messageId: string, seekMs?: number) {
   const m = messageById(messageId)
@@ -1339,6 +1344,7 @@ export function jumpTo(messageId: string, seekMs?: number) {
   setActive(m.conversationId)
   state.view = 'thread'
   state.arrivedAt = messageId
+  state.landing = messageId
 
   const voice = voiceOf(m)
   if (voice && seekMs !== undefined) {
@@ -1346,8 +1352,9 @@ export function jumpTo(messageId: string, seekMs?: number) {
   }
 
   // The rule stays until the next scroll; the wash fades on its own.
-  setTimeout(() => {
-    if (state.arrivedAt === messageId) state.arrivedAt = null
+  clearTimeout(washTimer)
+  washTimer = setTimeout(() => {
+    state.arrivedAt = null
   }, 4000)
 }
 
