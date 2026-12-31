@@ -90,3 +90,19 @@ const ENDS: ReadonlySet<LifeEvent> = new Set(['pressed', 'reader-bottom', 'conve
 export function lifetime(point: ReturnPoint | null, event: LifeEvent): ReturnPoint | null {
   return ENDS.has(event) ? null : point
 }
+
+/** Which way a key scrolls the pane, if it does: End, Page Down, the down
+ *  arrow and Space go toward the bottom; their opposites go up. */
+export function keyScrolls(key: string, shift: boolean): 'down' | 'up' | null {
+  if (key === ' ') return shift ? 'up' : 'down'
+  if (key === 'End' || key === 'PageDown' || key === 'ArrowDown') return 'down'
+  if (key === 'Home' || key === 'PageUp' || key === 'ArrowUp') return 'up'
+  return null
+}
+
+/** A scroll event ends the way back only when it is the reader's, the pane is
+ *  at the bottom, and it moved down: an upward scroll that starts at the bottom
+ *  is still within the bottom's few pixels of slack on its first event. */
+export function readerArrived(readers: boolean, atBottom: boolean, from: number, to: number): boolean {
+  return readers && atBottom && to > from
+}

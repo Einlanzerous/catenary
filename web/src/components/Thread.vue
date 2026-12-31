@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isOutboxMessage, type RenderedMessage } from '@/client-types'
 import { clock, dayLabel, sameDay } from '@/lib/format'
 import { followsArrival, notReached } from '@/readmark'
-import { readingPlace, samePlace, scrollDelta, type Place } from '@/returnpoint'
+import { keyScrolls, readerArrived, readingPlace, samePlace, scrollDelta, type Place } from '@/returnpoint'
 import {
   activeConversation,
   activeLog,
@@ -233,14 +233,15 @@ function onWheel(e: WheelEvent) {
   readerInput(e.deltaY > 0)
 }
 
-const DOWN_KEYS = new Set(['End', 'PageDown', 'ArrowDown'])
-const UP_KEYS = new Set(['Home', 'PageUp', 'ArrowUp'])
-
+/** A key scrolls the pane wherever focus is inside it, except where the key
+ *  means something else: a field, a slider, or Space on a button or link. */
 function onKeydown(e: KeyboardEvent) {
-  if (e.target !== scroller.value || e.ctrlKey || e.metaKey || e.altKey) return
-  if (e.key === ' ') readerInput(!e.shiftKey)
-  else if (DOWN_KEYS.has(e.key)) readerInput(true)
-  else if (UP_KEYS.has(e.key)) readerInput(false)
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  const way = keyScrolls(e.key, e.shiftKey)
+  const target = e.target instanceof Element ? e.target : null
+  if (!way || !target || target.closest('input, textarea, select, [contenteditable], [role="slider"]')) return
+  if (e.key === ' ' && target.closest('button, a')) return
+  readerInput(way === 'down')
 }
 
 function onTouchStart(e: TouchEvent) {
@@ -386,11 +387,17 @@ function measureSoon() {
   if (!frame) frame = requestAnimationFrame(measure)
 }
 
+let lastTop = 0
+
 function onScroll() {
   const el = scroller.value
-  if (el && el.clientHeight > 0) atBottom = isAtBottom(el)
-  // Only the reader's own scroll ends the way back (CANT-483).
-  if (reader && atBottom) readerReachedBottom()
+  if (el && el.clientHeight > 0) {
+    atBottom = isAtBottom(el)
+    // Only the reader's own scroll ends the way back (CANT-483), and only a
+    // downward one: leaving the bottom is not reaching it.
+    if (readerArrived(reader, atBottom, lastTop, el.scrollTop)) readerReachedBottom()
+    lastTop = el.scrollTop
+  }
   measureSoon()
 }
 

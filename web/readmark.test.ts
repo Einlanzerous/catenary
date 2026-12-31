@@ -33,7 +33,9 @@ import {
 } from '@/store'
 import {
   keepPoint,
+  keyScrolls,
   lifetime,
+  readerArrived,
   readingPlace,
   samePlace,
   scrollDelta,
@@ -360,6 +362,8 @@ test('a second jump keeps the first place; a jump that did not move keeps what w
   assert.equal(keepPoint(first, null, true), first)
 })
 
+/* The thread's own scrolls never reach `lifetime` as an ending: the pane tells the store only of the reader's.
+ * Whether it does is driven in Firefox (the PR names each input), not asserted here. */
 test('what ends the way back, and what leaves it (ruling 0, as narrow)', () => {
   const held = proposal('m3', '2026-12-01T10:00:00Z')
   const ends: LifeEvent[] = ['pressed', 'reader-bottom', 'conversation-chosen']
@@ -377,6 +381,17 @@ test('what ends the way back, and what leaves it (ruling 0, as narrow)', () => {
 
 /** Read through a function: TypeScript narrows `state.returnPoint` to null after an assertion. */
 const point = () => state.returnPoint
+
+test('which scrolls are the reader\'s to end it: down, at the bottom, and by a key that scrolls', () => {
+  assert.equal(readerArrived(true, true, 900, 1000), true)
+  assert.equal(readerArrived(true, true, 1000, 998), false, 'leaving the bottom within its slack is not reaching it')
+  assert.equal(readerArrived(false, true, 900, 1000), false, 'the thread\'s own scroll')
+  assert.equal(readerArrived(true, false, 900, 950), false, 'not at the bottom yet')
+  for (const k of ['End', 'PageDown', 'ArrowDown', ' ']) assert.equal(keyScrolls(k, false), 'down', k)
+  for (const k of ['Home', 'PageUp', 'ArrowUp']) assert.equal(keyScrolls(k, false), 'up', k)
+  assert.equal(keyScrolls(' ', true), 'up', 'Shift+Space')
+  assert.equal(keyScrolls('a', false), null)
+})
 
 test('the store: a stub jump holds the place it was made from and the stub message\'s time; a press restores and ends it', () => {
   state.me = ME
