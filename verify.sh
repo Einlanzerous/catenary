@@ -685,7 +685,8 @@ fi
 
 # CANT-136 · the race detector, over the packages that start goroutines and
 # share state across them: the client (refusedToken and the Stats counters), the
-# hub's fan-out, the api's sockets, link-preview fetching and push delivery.
+# hub's fan-out, the api's sockets, link-preview fetching, push delivery and
+# the wire package's own concurrency test.
 # MEASURED on this box (16 cores, loaded): the lane adds about 64 s wall, nearly
 # all of it internal/api's own 63 s of timer-bound tests; the race overhead on
 # top of a package's ordinary time is 0-10 s. None of these packages touch the
@@ -694,12 +695,13 @@ fi
 # each under -race (the same single database as the sweep, so `-p 1`), about
 # +190 s together for a lane that mostly waits on Postgres. A race run over them
 # was clean once, by hand (CANT-136); add them here if their goroutine state
-# grows. config, media, provision, wire, wireview and webui start no goroutines.
+# grows. internal/wire is in because it has a test written to run under -race
+# (about 1 s). config, media, provision, wireview and webui start no goroutines.
 # The canary is the proof the lane bites: a test behind the racecanary tag races
 # on purpose, and `-race` must FAIL it with a DATA RACE report, or the lane has
 # stopped detecting and the step goes red.
 step "CANT-136 · go test -race over the packages that share state across goroutines"
-RACE_PKGS="./internal/api ./internal/client ./internal/hub ./internal/linkpreview ./internal/push/..."
+RACE_PKGS="./internal/api ./internal/client ./internal/hub ./internal/linkpreview ./internal/push/... ./internal/wire"
 # shellcheck disable=SC2086
 (cd "$ROOT" && CATENARY_WEB_REQUIRED=1 go test -race -count=1 $RACE_PKGS) >"$LOGDIR/v-go-race.log" 2>&1
 result $? "go test -race ($(grep -c '^ok' "$LOGDIR/v-go-race.log") packages: $RACE_PKGS)"
