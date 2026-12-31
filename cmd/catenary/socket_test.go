@@ -65,8 +65,10 @@ func wsRead(ctx context.Context, t *testing.T, conn *websocket.Conn) wire.Server
 // wsReady reads until the session's `ready`, skipping any frame that precedes
 // it. The door attaches the session to the hub BEFORE it writes `ready`
 // (internal/api/socket.go, "ATTACH BEFORE READY"), and the hub's outbox starts
-// running at attach, so a live frame from a commit that lands in that window
-// can reach the socket first. The wire allows it: such a message is also on
+// running at attach, so a live frame can reach the socket first: one whose
+// notification reaches the hub in that window, even for a commit made well
+// before the dial (a commit's notification trails the commit), or a commit that
+// lands in it. The wire allows it: such a message is also on
 // the /sync page the client issues on `ready`, so nothing is lost by skipping
 // it here (CANT-418). Bounded, so a server that never sends `ready` still fails.
 func wsReady(ctx context.Context, t *testing.T, conn *websocket.Conn) wire.ServerReady {
