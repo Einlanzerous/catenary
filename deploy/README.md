@@ -1,5 +1,7 @@
 # deploy — decisions, not configuration
 
+How to deploy, roll back, restore and rotate credentials, and what to do when it breaks, is in [`docs/runbook.md`](../docs/runbook.md).
+
 **The configuration lives in `construct-server`, not here.** That repo's
 `docker-compose.yml` declares every service on the box inline, and every router
 lives in its `config/traefik/dynamic/routers.yml`. Nothing is assembled from
