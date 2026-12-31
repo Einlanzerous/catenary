@@ -226,3 +226,35 @@ func envVarsReadBy(t *testing.T, path string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// CANT-417: `migrate down -1` parsed as n = -1, which MigrateDown reads as
+// "all", and `migrate up --help` applied migrations. The arguments are refused
+// before config is loaded, so this needs no database: with the environment
+// empty, any case that got past the guard would fail on the missing DSN with a
+// different error, and the help cases would not return nil.
+func TestRunMigrateRefusesBadArgumentsBeforeConnecting(t *testing.T) {
+	t.Setenv("CATENARY_DATABASE_URL", "")
+	t.Setenv("DATABASE_URL", "")
+
+	for _, tc := range []struct {
+		args []string
+		want string // "" means usage and a nil error
+	}{
+		{[]string{"up", "--help"}, ""},
+		{[]string{"status", "-h"}, ""},
+		{[]string{"down", "--help"}, ""},
+		{[]string{"up", "--force"}, "looks like a flag"},
+		{[]string{"down", "-1"}, "negative"},
+		{[]string{"down", " -3"}, "negative"},
+		{[]string{"down", "--all"}, "looks like a flag"},
+		{[]string{"sideways"}, "unknown action"},
+	} {
+		_, err := capturedStdout(t, func() error { return runMigrate(tc.args) })
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("runMigrate(%q) = %v, want usage and nil", tc.args, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("runMigrate(%q) = %v, want an error containing %q", tc.args, err, tc.want)
+		}
+	}
+}

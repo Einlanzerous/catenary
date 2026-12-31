@@ -109,7 +109,7 @@ func usageText() string {
 usage:
   catenary serve            run the HTTP and WebSocket server
   catenary migrate up       apply pending migrations
-  catenary migrate down [n] roll back the n newest (default 1; 0 = all)
+  catenary migrate down [n] roll back the n newest (default 1; 0 = all; negative refused)
   catenary migrate status   list applied versions
   catenary version          print the build version and commit
 
@@ -1058,6 +1058,32 @@ func serve(ctx context.Context, d deps, ln, provisionLn net.Listener) error {
 func runMigrate(args []string) error {
 	if len(args) == 0 {
 		return errors.New("migrate: expected up, down or status")
+	}
+
+	// THE ARGUMENTS ARE CHECKED BEFORE ANYTHING IS LOADED OR DIALLED, as bot's
+	// are (CANT-413). `migrate up --help` once applied migrations, and `migrate
+	// down -1` parsed as n = -1, which MigrateDown reads as "all": a sign typo
+	// dropped every table, messages included. Rolling back everything stays an
+	// explicit 0.
+	switch args[0] {
+	case "up", "down", "status":
+	default:
+		return fmt.Errorf("migrate: unknown action %q (want up, down or status)", args[0])
+	}
+	for _, a := range args[1:] {
+		if !strings.HasPrefix(strings.TrimSpace(a), "-") {
+			continue
+		}
+		if args[0] == "down" {
+			if n, err := strconv.Atoi(strings.TrimSpace(a)); err == nil && n < 0 {
+				return fmt.Errorf("migrate down: %d is negative; give a count of 1 or more, or 0 to roll back everything; nothing was rolled back", n)
+			}
+		}
+		usage()
+		if a == "-h" || a == "--help" {
+			return nil
+		}
+		return fmt.Errorf("migrate %s: %q looks like a flag and this command takes none; nothing was changed", args[0], a)
 	}
 
 	cfg, err := config.Load()
