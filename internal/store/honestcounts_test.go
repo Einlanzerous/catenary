@@ -192,6 +192,42 @@ func TestABotCountsAsAMember(t *testing.T) {
 	conv := mkGroup(ctx, t, pool, "room with a bot", theo, bot)
 	m := send(ctx, t, st, conv, theo, "morning")
 
+	// CANT-76: both readers of users.kind say who is a bot — /sync's loadUsers
+	// and the live introduction's memberUsers. Nothing else covers the SQL.
+	page, err := st.Sync(ctx, theo, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	members, err := st.memberUsers(ctx, tx, conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, users := range map[string][]UserRow{"sync": page.Users, "memberUsers": members} {
+		seenBot, seenPerson := false, false
+		for _, u := range users {
+			switch u.ID {
+			case bot:
+				seenBot = true
+				if !u.Bot {
+					t.Errorf("%s served the bot with Bot false", name)
+				}
+			case theo:
+				seenPerson = true
+				if u.Bot {
+					t.Errorf("%s served a person with Bot true", name)
+				}
+			}
+		}
+		if !seenBot || !seenPerson {
+			t.Errorf("%s did not carry both users (bot %v, person %v)", name, seenBot, seenPerson)
+		}
+	}
+
 	count, readBy, _ := convAndReadBy(ctx, t, st, theo, conv, m.ID)
 	if count != 2 {
 		t.Errorf("member_count=%d in a room of a person and a bot, want 2 — a bot is a member that can "+
