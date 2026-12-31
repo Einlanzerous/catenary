@@ -1966,6 +1966,65 @@
           }
         ]
       }
+    },
+    {
+      "name": "user_kind_bot",
+      "kind": "User",
+      "expect": "roundtrip",
+      "why": "CANT-76. `kind` is present and `bot` for a service account, the only value the server ever emits for the field. The value survives the round trip in all three languages, which is what the BOT chip and the no-typing, no-read-receipt rules key on.",
+      "json": {
+        "id": "3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c",
+        "name": "Alerts",
+        "initials": "AL",
+        "kind": "bot"
+      }
+    },
+    {
+      "name": "user_without_kind_means_person",
+      "kind": "User",
+      "expect": "roundtrip",
+      "why": "CANT-76, the absent half. A person's record carries no `kind` at all, and a re-encode that added `\"kind\": \"person\"` would fail this case: the server emits the field only for a bot, so every User served before the field existed is byte-identical. Absent means `person`.",
+      "json": {
+        "id": "4a5b6c7d-8e9f-4a0b-9c2d-3e4f5a6b7c8d",
+        "name": "Ines Varga",
+        "initials": "IV"
+      }
+    },
+    {
+      "name": "tolerate_unknown_user_kind",
+      "kind": "SyncResponse",
+      "expect": "tolerate",
+      "why": "CANT-74 ruling, CANT-76. `User` is reachable from `SyncResponse`, so `UserKind` is client-open: a kind this build does not know decodes to the `unknown` sentinel and the page, with the user in it, is kept. A client renders `unknown` as `person`, because absent already means `person` and an unknown kind claims nothing more.",
+      "json": {
+        "log_seq": 71004,
+        "has_more": false,
+        "server_time": "2026-12-30T10:00:00.000Z",
+        "messages": [],
+        "conversations": [],
+        "users": [
+          {
+            "id": "5b6c7d8e-9f0a-4b1c-8d3e-4f5a6b7c8d9e",
+            "name": "Relay",
+            "initials": "RE",
+            "kind": "agent"
+          }
+        ]
+      },
+      "encoded": {
+        "log_seq": 71004,
+        "has_more": false,
+        "server_time": "2026-12-30T10:00:00.000Z",
+        "messages": [],
+        "conversations": [],
+        "users": [
+          {
+            "id": "5b6c7d8e-9f0a-4b1c-8d3e-4f5a6b7c8d9e",
+            "name": "Relay",
+            "initials": "RE",
+            "kind": "unknown"
+          }
+        ]
+      }
     }
   ]
 }

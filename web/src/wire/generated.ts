@@ -210,6 +210,32 @@ const asConversationKind = (v: unknown, p: string): ConversationKind => {
   return "unknown"
 }
 
+// What kind of account an author is: `person`, or `bot`, a service account that posts
+// through a bot token and reads by polling `/sync` (CANT-73). A bot is an author like
+// any other (`Message.author_id` names a User), so the kind is a label on the account
+// and changes nothing about how a message is stored or delivered. ABSENT MEANS
+// `person`, and the server emits `kind` ONLY for a bot, so every `User` a person has
+// ever been served as is byte-identical. THIS ENUM IS CLIENT-OPEN
+// (`x-catenary-client-open: true`, computed by the generator because it is reachable
+// from `SyncResponse`): a client that does not know a value decodes it to the
+// `unknown` sentinel and renders it as `person`, because absent already means `person`
+// and an unknown kind claims nothing more. `x-wire-version` stays 1 (CANT-74). A
+// client may use `bot` to label the author and to draw no typing indicator and no read
+// affordance for it; the wire itself carries no such rule.
+// CLIENT-OPEN (CANT-74): reachable from server root SyncResponse via SyncResponse >
+// User > UserKind. A value this schema version does not know decodes to the sentinel
+// `unknown` and is reported once; the server refuses it. Every switch over this type
+// needs an arm for `unknown`.
+export type UserKind = "person" | "bot" | "unknown"
+/** The wire set — the values this schema version defines. Never the sentinel. */
+export const UserKindValues = ["person", "bot"] as const
+const asUserKind = (v: unknown, p: string): UserKind => {
+  const s = asStr(v, p)
+  if ((UserKindValues as readonly string[]).includes(s)) return s as UserKind
+  warnUnknown("UserKind", s)
+  return "unknown"
+}
+
 // The server-authoritative half of the message lifecycle from IDEA-23, and the ONLY
 // states that ever cross the wire.
 //
@@ -430,6 +456,7 @@ export interface User {
   // about how to abbreviate a name — deriving this client-side is a two-implementation
   // problem for zero benefit.
   initials?: string
+  kind?: UserKind
   // Present and TRUE when this account has been deactivated, and ABSENT otherwise —
   // never `false`. Emitted only when true, so every client and every conformance vector
   // written before this field existed is untouched: a server with nothing to say says
@@ -461,6 +488,7 @@ export function decodeUser(v: unknown, p = "User"): User {
     id: o["id"] === undefined || o["id"] === null ? bad(`${p}.id`, 'required field is missing') : asUuid(o["id"], `${p}.id`),
     name: o["name"] === undefined || o["name"] === null ? bad(`${p}.name`, 'required field is missing') : ((v: unknown, p: string): string => { const x = asStr(v, p); if ([...x].length < 1) bad(p, `name must be at least 1 characters, got ${[...x].length}`); return x })(o["name"], `${p}.name`),
     initials: o["initials"] === undefined || o["initials"] === null ? undefined : ((v: unknown, p: string): string => { const x = asStr(v, p); if ([...x].length < 1) bad(p, `initials must be at least 1 characters, got ${[...x].length}`); if ([...x].length > 2) bad(p, `initials must be at most 2 characters, got ${[...x].length}`); return x })(o["initials"], `${p}.initials`),
+    kind: o["kind"] === undefined || o["kind"] === null ? undefined : asUserKind(o["kind"], `${p}.kind`),
     deactivated: o["deactivated"] === undefined || o["deactivated"] === null ? undefined : asBool(o["deactivated"], `${p}.deactivated`),
   }
 }
@@ -470,6 +498,7 @@ export function encodeUser(v: User): Record<string, unknown> {
     "id": v.id,
     "name": v.name,
     "initials": v.initials === undefined ? undefined : v.initials,
+    "kind": v.kind === undefined ? undefined : v.kind,
     "deactivated": v.deactivated === undefined ? undefined : v.deactivated,
   })
 }

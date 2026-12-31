@@ -82,6 +82,13 @@ components:
         - "self"
       description: "D4: everything is a conversation. `direct` is two members, `group` is any number, and `self` is exactly one: the person it belongs to. None of them is a distinct entity. Adding a third member to a direct conversation promotes it to `group` and is a row insert plus this field changing, never a migration. A `self` conversation never gains a member and is never promoted: nothing in the server adds one. THIS ENUM STAYS CLIENT-OPEN (`x-catenary-client-open: true`): a client that does not know a value decodes it to the `unknown` sentinel and renders it as `group`, which is how a build that predates `self` draws one, and `x-wire-version` stays 1 (CANT-74)."
       x-catenary-client-open: true
+    UserKind:
+      type: "string"
+      enum:
+        - "person"
+        - "bot"
+      description: "What kind of account an author is: `person`, or `bot`, a service account that posts through a bot token and reads by polling `/sync` (CANT-73). A bot is an author like any other (`Message.author_id` names a User), so the kind is a label on the account and changes nothing about how a message is stored or delivered. ABSENT MEANS `person`, and the server emits `kind` ONLY for a bot, so every `User` a person has ever been served as is byte-identical. THIS ENUM IS CLIENT-OPEN (`x-catenary-client-open: true`, computed by the generator because it is reachable from `SyncResponse`): a client that does not know a value decodes it to the `unknown` sentinel and renders it as `person`, because absent already means `person` and an unknown kind claims nothing more. `x-wire-version` stays 1 (CANT-74). A client may use `bot` to label the author and to draw no typing indicator and no read affordance for it; the wire itself carries no such rule."
+      x-catenary-client-open: true
     DeliveryState:
       type: "string"
       enum:
@@ -128,6 +135,8 @@ components:
           minLength: 1
           maxLength: 2
           description: "Two letters for the avatar tile. Server-derived so web and Flutter cannot disagree about how to abbreviate a name — deriving this client-side is a two-implementation problem for zero benefit."
+        kind:
+          "$ref": "#/components/schemas/UserKind"
         deactivated:
           type: "boolean"
           description: |2-
