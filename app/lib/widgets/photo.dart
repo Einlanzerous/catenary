@@ -39,7 +39,7 @@ class ImageBlock extends StatelessWidget {
 
   /// A tap on a LOADED photo (CANT-477). A photo that has not arrived opens
   /// nothing: there is nothing to see larger.
-  final VoidCallback? onOpen;
+  final void Function(ImageProvider picture)? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +95,7 @@ class ImageBlock extends StatelessWidget {
       button: true,
       label: 'Open photo ${image.filename}',
       excludeSemantics: true,
-      child: GestureDetector(key: const ValueKey('photo-open'), behavior: HitTestBehavior.opaque, onTap: open, child: block),
+      child: GestureDetector(key: const ValueKey('photo-open'), behavior: HitTestBehavior.opaque, onTap: () => open(picture.image!), child: block),
     );
   }
 

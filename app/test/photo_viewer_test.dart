@@ -6,7 +6,7 @@
 
 import 'package:catenary/store/connection.dart';
 import 'package:catenary/store/conversation.dart';
-import 'package:catenary/store/picture_source.dart';
+import 'package:catenary/store/picture_source.dart' show PictureLoaded;
 import 'package:catenary/theme.dart';
 import 'package:catenary/thread.dart';
 import 'package:catenary/widgets/photo_viewer.dart';
@@ -17,23 +17,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'picture_source_fake.dart';
 
 const url = '/media/photo?kid=1&sig=s';
-
-/// A source that serves what it holds and counts what it had to fetch.
-final class HeldPictures extends FakePictures {
-  int fetched = 0;
-  final bytes = <String, PictureLoaded>{};
-
-  @override
-  bool holds(String url) => bytes.containsKey(url);
-
-  @override
-  Future<PictureLoad> load(String url, {PictureProgress? onProgress}) {
-    final held = bytes[url];
-    if (held != null) return Future.value(held);
-    fetched++;
-    return super.load(url, onProgress: onProgress);
-  }
-}
 
 ConversationView room(List<ThreadMessage> messages) =>
     ConversationView(id: 'c', kind: ConversationKind.group, name: 'Kitchen Table', memberCount: 7, messages: messages);
@@ -60,7 +43,7 @@ List<ThreadMessage> messages() => [
   ),
 ];
 
-Widget app(HeldPictures source) => MaterialApp(
+Widget app(FakePictures source) => MaterialApp(
   theme: catenaryTheme(Brightness.dark),
   home: Pictures(
     source: source,
@@ -83,13 +66,12 @@ double offset(WidgetTester tester) =>
     tester.state<ScrollableState>(find.descendant(of: find.byType(ThreadScreen), matching: find.byType(Scrollable)).first).position.pixels;
 
 /// The thread, with its photo loaded and the viewer opened.
-Future<HeldPictures> opened(WidgetTester tester) async {
-  final source = HeldPictures();
+Future<FakePictures> opened(WidgetTester tester) async {
+  final source = FakePictures();
   final bytes = await png(tester, 600, 400);
   await tester.pumpWidget(app(source));
   source.asked.single.answer.complete(PictureLoaded(bytes));
   await decoded(tester);
-  source.bytes[url] = PictureLoaded(bytes);
   await tester.tap(open);
   await tester.pumpAndSettle();
   return source;
@@ -99,7 +81,7 @@ void main() {
   setUp(() => PaintingBinding.instance.imageCache.clear());
 
   testWidgets('a photo that has not loaded opens nothing', (tester) async {
-    final source = HeldPictures();
+    final source = FakePictures();
     await tester.pumpWidget(app(source));
     expect(open, findsNothing);
     await tester.tap(find.byKey(const ValueKey('photo-box')));
@@ -118,9 +100,9 @@ void main() {
     expect(find.byType(RawImage), findsWidgets);
   });
 
-  testWidgets('opening a photo the device holds asks the network for nothing, and nothing is forgotten', (tester) async {
+  testWidgets('opening a photo asks the source for nothing, held or not, and nothing is forgotten', (tester) async {
     final source = await opened(tester);
-    expect(source.fetched, 1, reason: 'the thread\'s own load, and no second request from the viewer');
+    expect(source.asked.length, 1, reason: 'the thread\'s own load, and no second request from the viewer');
     expect(source.forgotten, isEmpty);
     expect(source.retried, isEmpty);
   });
@@ -167,6 +149,34 @@ void main() {
     expect(scale(tester), 1);
   });
 
+  testWidgets('a zoomed photo cannot be panned off, and a tap anywhere zooms onto the photo', (tester) async {
+    await opened(tester);
+    final view = tester.getSize(surface);
+    final ratio = 3024 / 2016;
+    final photo = Size(view.width, view.width / ratio);
+    Matrix4 m() => tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!.value;
+    // Near the top of the screen, well off the photo's own middle.
+    final at = tester.getTopLeft(surface) + Offset(view.width / 2, 120);
+    await tester.tapAt(at);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(at);
+    await tester.pumpAndSettle();
+    final s = scale(tester);
+    final top = (view.height - photo.height) / 2;
+    // The photo covers the screen's whole height, whatever was tapped.
+    expect(s * top + m().getTranslation().y, lessThanOrEqualTo(0.01));
+    expect(s * (top + photo.height) + m().getTranslation().y, greaterThanOrEqualTo(view.height - 0.01));
+    for (final far in const [Offset(-4000, -4000), Offset(4000, 4000)]) {
+      await tester.fling(surface, far, 3000);
+      await tester.pumpAndSettle();
+      final t = m().getTranslation();
+      expect(s * top + t.y, lessThanOrEqualTo(0.01), reason: 'the photo\'s top edge is not below the screen\'s');
+      expect(s * (top + photo.height) + t.y, greaterThanOrEqualTo(view.height - 0.01), reason: 'nor its bottom above');
+      expect(t.x, lessThanOrEqualTo(0.01));
+      expect(s * view.width + t.x, greaterThanOrEqualTo(view.width - 0.01));
+    }
+  });
+
   testWidgets('a pinch zooms', (tester) async {
     await opened(tester);
     final c = tester.getCenter(surface);
@@ -191,12 +201,11 @@ void main() {
   });
 
   testWidgets('system back closes it, and the scroll position of the thread is the one it had', (tester) async {
-    final source = HeldPictures();
+    final source = FakePictures();
     final bytes = await png(tester, 600, 400);
     await tester.pumpWidget(app(source));
     source.asked.single.answer.complete(PictureLoaded(bytes));
     await decoded(tester);
-    source.bytes[url] = PictureLoaded(bytes);
     // Reverse list: the photo is the newest, at the bottom. Scroll up a little
     // so the photo is still on screen, then open it.
     tester

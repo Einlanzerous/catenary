@@ -1340,7 +1340,7 @@ class MessageGroup extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8, bottom: 4),
           child: ImageBlock(
             image: image,
-            onOpen: () => openPhotoViewer(context, image: image, sender: m.mine ? 'You' : m.authorName, conversation: conversationName, at: m.at),
+            onOpen: (picture) => openPhotoViewer(context, image: image, picture: picture, sender: m.mine ? 'You' : m.authorName, conversation: conversationName, at: m.at),
           ),
         ),
     ];

@@ -10,9 +10,11 @@
 // so the thread under it is where it was. Save, share and swiping between
 // photos are not drawn and not here.
 //
-// The photo comes from [PictureBuilder] like the thread's own: a photo the
-// device holds is read from the cache and no request is made. It is decoded at
-// its own size, capped, and not at the thread's cover size.
+// The photo is the one the thread already loaded: the thread hands over its
+// image provider, so opening asks the source for nothing, held or not, and a
+// cache that has since lost the file cannot leave the viewer with a blur. It is
+// decoded at its own size, capped on its long side, and not at the thread's
+// cover size.
 //
 // NO SPRING. The zoom is set, not animated, panning stops with the friction
 // `InteractiveViewer` gives a fling, and the bars fade linearly.
@@ -28,7 +30,6 @@ import '../tokens.dart';
 import 'blurhash.dart';
 import 'glyph.dart';
 import 'photo.dart' show megabytes;
-import 'picture.dart';
 
 /// The most a photo is decoded at, in pixels across: four screens' worth of
 /// zoom on a phone, and what keeps a 100 MP photo out of memory.
@@ -41,26 +42,22 @@ const double photoViewerDoubleTapScale = 3;
 
 const _page = Color(0xFF08090A);
 
-/// Opens [image] full screen. The route is pushed on the root navigator, which
-/// is above the thread's [Pictures], so the source is carried across.
+/// Opens [image] full screen, drawn from [picture], what the thread loaded.
 Future<void> openPhotoViewer(
   BuildContext context, {
   required ImageAttachment image,
+  required ImageProvider picture,
   required String sender,
   required String conversation,
   required DateTime at,
 }) {
-  final source = Pictures.maybeOf(context);
   return Navigator.of(context, rootNavigator: true).push(
     PageRouteBuilder<void>(
       opaque: true,
       barrierColor: _page,
       transitionDuration: const Duration(milliseconds: 160),
       reverseTransitionDuration: const Duration(milliseconds: 160),
-      pageBuilder: (context, _, _) {
-        final viewer = PhotoViewer(image: image, sender: sender, conversation: conversation, at: at);
-        return source == null ? viewer : Pictures(source: source, child: viewer);
-      },
+      pageBuilder: (context, _, _) => PhotoViewer(image: image, picture: picture, sender: sender, conversation: conversation, at: at),
       transitionsBuilder: (context, animation, _, child) => MediaQuery.disableAnimationsOf(context)
           ? child
           : FadeTransition(
@@ -72,9 +69,17 @@ Future<void> openPhotoViewer(
 }
 
 class PhotoViewer extends StatefulWidget {
-  const PhotoViewer({super.key, required this.image, required this.sender, required this.conversation, required this.at});
+  const PhotoViewer({
+    super.key,
+    required this.image,
+    required this.picture,
+    required this.sender,
+    required this.conversation,
+    required this.at,
+  });
 
   final ImageAttachment image;
+  final ImageProvider picture;
   final String sender;
   final String conversation;
   final DateTime at;
@@ -86,10 +91,52 @@ class PhotoViewer extends StatefulWidget {
 class _PhotoViewerState extends State<PhotoViewer> {
   final _zoom = TransformationController();
   var _bars = true;
+  var _clamping = false;
   Offset _tapAt = Offset.zero;
 
   @override
+  void initState() {
+    super.initState();
+    _zoom.addListener(_keepOnPhoto);
+  }
+
+  /// The photo as it sits unzoomed, in the viewer's own coordinates.
+  Rect _photoRect(Size view) {
+    final ratio = widget.image.width / widget.image.height;
+    final size = ratio > view.aspectRatio ? Size(view.width, view.width / ratio) : Size(view.height * ratio, view.height);
+    return Alignment.center.inscribe(size, Offset.zero & view);
+  }
+
+  /// A zoomed photo pans only as far as its own edges: the letterbox is not
+  /// part of it, so it can never be dragged off the screen, and one smaller
+  /// than the screen at that zoom stays centered. Runs on every change to the
+  /// transform, a gesture's, a fling's and a double tap's alike.
+  void _keepOnPhoto() {
+    if (_clamping || !mounted) return;
+    final view = context.size;
+    if (view == null || view.isEmpty) return;
+    final m = _zoom.value;
+    final s = m.getMaxScaleOnAxis();
+    final photo = _photoRect(view);
+    double axis(double t, double lo, double hi, double room) {
+      // lo, hi: the photo's edges unzoomed, room: the viewer's extent.
+      final size = (hi - lo) * s;
+      if (size <= room) return room / 2 - s * (lo + hi) / 2;
+      return t.clamp(room - s * hi, -s * lo);
+    }
+
+    final t = m.getTranslation();
+    final x = axis(t.x, photo.left, photo.right, view.width);
+    final y = axis(t.y, photo.top, photo.bottom, view.height);
+    if ((x - t.x).abs() < 0.01 && (y - t.y).abs() < 0.01) return;
+    _clamping = true;
+    _zoom.value = m.clone()..setTranslationRaw(x, y, 0);
+    _clamping = false;
+  }
+
+  @override
   void dispose() {
+    _zoom.removeListener(_keepOnPhoto);
     _zoom.dispose();
     super.dispose();
   }
@@ -107,8 +154,7 @@ class _PhotoViewerState extends State<PhotoViewer> {
     // Far enough that the photo covers the screen, as M-VIEW-02 draws it, and
     // never less than the floor.
     final view = context.size ?? Size.zero;
-    final ratio = widget.image.width / widget.image.height;
-    final fitted = ratio > view.aspectRatio ? Size(view.width, view.width / ratio) : Size(view.height * ratio, view.height);
+    final fitted = _photoRect(view).size;
     final cover = fitted.isEmpty ? 0.0 : math.max(view.width / fitted.width, view.height / fitted.height);
     final s = math.min(photoViewerMaxScale, math.max(photoViewerDoubleTapScale, cover));
     _zoom.value = Matrix4.diagonal3Values(s, s, 1)..setTranslationRaw(-(s - 1) * _tapAt.dx, -(s - 1) * _tapAt.dy, 0);
@@ -136,10 +182,7 @@ class _PhotoViewerState extends State<PhotoViewer> {
               minScale: 1,
               maxScale: photoViewerMaxScale,
               child: Center(
-                child: AspectRatio(
-                  aspectRatio: image.width / image.height,
-                  child: PictureBuilder(url: image.url, builder: (context, picture) => _photo(context, t, picture)),
-                ),
+                child: AspectRatio(aspectRatio: image.width / image.height, child: _photo(t)),
               ),
             ),
           ),
@@ -160,9 +203,10 @@ class _PhotoViewerState extends State<PhotoViewer> {
     );
   }
 
-  Widget _photo(BuildContext context, CatenaryTokens t, PictureState picture) {
+  /// The photo, over its blurhash for the frames it takes to decode.
+  Widget _photo(CatenaryTokens t) {
     final image = widget.image;
-    final fetched = picture.image;
+    final tooBig = image.width > photoViewerMaxDecode || image.height > photoViewerMaxDecode;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -170,20 +214,21 @@ class _PhotoViewerState extends State<PhotoViewer> {
           BlurhashFill(hash: image.placeholder!, fallback: t.surfaceRaised)
         else
           ColoredBox(color: t.surfaceRaised),
-        if (fetched != null)
-          Semantics(
-            image: true,
-            label: image.filename,
-            child: Image(
-              image: image.width <= photoViewerMaxDecode ? fetched : ResizeImage(fetched, width: photoViewerMaxDecode),
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              errorBuilder: (context, error, stack) {
-                picture.broken();
-                return const SizedBox.shrink();
-              },
-            ),
+        Semantics(
+          image: true,
+          label: image.filename,
+          child: Image(
+            // Capped on the long side, whatever the shape.
+            image: tooBig
+                ? ResizeImage(widget.picture, width: photoViewerMaxDecode, height: photoViewerMaxDecode, policy: ResizeImagePolicy.fit)
+                : widget.picture,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            // The thread's own decode worked; this one did not. The blurhash
+            // stays, and nothing is forgotten about the picture.
+            errorBuilder: (context, error, stack) => const SizedBox.shrink(),
           ),
+        ),
       ],
     );
   }
