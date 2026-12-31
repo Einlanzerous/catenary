@@ -60,9 +60,9 @@ FLUTTER="${FLUTTER:-$HOME/dev-tools/flutter/bin}"
 # run A's `-s` test made A read an empty file and print PASS on a gate that had
 # just failed — with an empty parenthetical, so the output did not even hint at
 # it. CLAUDE.md prescribes one worktree per epic, which makes two runs at once
-# the normal case and not an exotic one; the CANT-12 comment further down
-# already reasoned exactly this way about the staleness-proof backups, and this
-# is the same argument applied to the logs that reasoning left behind.
+# the normal case and not an exotic one; the CANT-12 proof further down
+# reasoned the same way about concurrent runs sharing a backup name (it now plants
+# in a scratch copy, CANT-482), and this is that argument applied to the logs.
 # CHECKED IN THE FUNCTION, not at the call site, and this file runs without
 # `set -e` so it has to be checked somewhere. An unwritable TMPDIR or a full
 # /tmp leaves the caller with an empty string, every redirect below fails, and
@@ -490,53 +490,72 @@ step "R4 · the staleness guard actually fails the build — once per generated 
 # always walked every target; the PROOF used to touch one file, so three of the
 # four were covered by assumption. openapi.yaml joining the set is exactly the
 # case that would have gone unnoticed.
-# ONE BACKUP PER FILE, and a trap. The single-file version this replaces used
-# /tmp/generated.ts.bak, so two concurrent runs collided on a name and restored
-# IDENTICAL bytes — harmless. Widening the proof to four files while keeping one
-# name would make the collision cross-file: run A backs up generated.go, run B
-# overwrites the backup with generated.ts, run A restores TypeScript into
-# generated.go. The loop cannot notice, because gen:check walks every target and
-# the corruption it just caused keeps the assertion passing. A check that goes
-# green BECAUSE of the damage it did is worse than no check, and CLAUDE.md
-# prescribes one worktree per epic, so concurrent runs are the normal case here.
+# CANT-482: EVERY PLANTED CHANGE IS MADE TO A SCRATCH COPY, never to the tree.
 #
-# The trap covers the other half: this file runs without `set -e`, so a ^C or a
-# failing cp between the append and the restore leaves a hand-edited generated
-# file behind — now four times per run rather than once.
-_gen_restore() { [ -n "${_gen_bak:-}" ] && [ -f "$_gen_bak" ] && cp "$_gen_bak" "$ROOT/$_gen_cur" && rm -f "$_gen_bak"; }
-trap _gen_restore EXIT INT TERM
+# These proofs used to edit the source file in place and restore it after, with a
+# trap for ^C. That held for an interrupt and not for a commit: one made in the
+# worktree while a run was between the edit and the restore carried the planted
+# line (CANT-481, web/src/readmark.ts). A trap also cannot run on SIGKILL. So
+# the tree is never written: `_scratch` copies what these checks read (tracked
+# and untracked-but-not-ignored files of the five directories below, as they are
+# now, uncommitted edits included) into a mktemp directory, links the installed
+# dependencies in, and the change is planted there. The trap only removes a
+# directory under $TMPDIR, so a killed run leaves a stray /tmp directory and no
+# changed file. One scratch per check, so one check's edit never reaches the next.
+_scratch_dir=""
+_scratch_clean() { [ -n "$_scratch_dir" ] && rm -rf "$_scratch_dir"; _scratch_dir=""; }
+trap _scratch_clean EXIT INT TERM
+_scratch() { # sets _scratch_dir to a fresh copy of the tree the planted checks need
+  _scratch_dir="$(mktemp -d "${TMPDIR:-/tmp}/catenary-plant.XXXXXX")" || return 1
+  (cd "$ROOT" && git ls-files -co --exclude-standard -- schema web dart dart-client internal/wire |
+    while IFS= read -r f; do [ -e "$f" ] && printf '%s\n' "$f"; done |
+    tar -cf - -T -) | tar -C "$_scratch_dir" -xf - || return 1
+  ln -s "$ROOT/web/node_modules" "$_scratch_dir/web/node_modules"
+  for d in dart dart-client; do
+    [ -d "$ROOT/$d/.dart_tool" ] && cp -a "$ROOT/$d/.dart_tool" "$_scratch_dir/$d/.dart_tool"
+  done
+  return 0
+}
 for gen in web/src/wire/generated.ts dart/lib/src/generated.dart internal/wire/generated.go schema/openapi.yaml; do
-  _gen_cur="$gen"; _gen_bak="$(mktemp "${TMPDIR:-/tmp}/$(basename "$gen").XXXXXX.bak")"
-  cp "$ROOT/$gen" "$_gen_bak"
-  printf '\n# hand edit\n' >> "$ROOT/$gen"
-  (cd "$ROOT/web" && npm run --silent gen:check) >/dev/null 2>&1
-  rc=$?
-  cp "$_gen_bak" "$ROOT/$gen"; rm -f "$_gen_bak"; _gen_bak=""
-  [ $rc -ne 0 ]; result $? "a hand edit to $(basename "$gen") makes gen:check exit non-zero"
+  _scratch; _srv=$?
+  if [ $_srv -eq 0 ]; then
+    # The control: the copy must pass unedited, or "red" below only means "the copy is broken".
+    (cd "$_scratch_dir/web" && npm run --silent gen:check) >/dev/null 2>&1 || _srv=1
+    printf '\n# hand edit\n' >> "$_scratch_dir/$gen"
+    (cd "$_scratch_dir/web" && npm run --silent gen:check) >/dev/null 2>&1
+    rc=$?
+  else
+    rc=0 # the scratch copy failed: report it as a failure below, not as a catch
+  fi
+  _scratch_clean
+  [ $_srv -eq 0 ] && [ $rc -ne 0 ]; result $? "a hand edit to $(basename "$gen") makes gen:check exit non-zero"
 done
-trap - EXIT INT TERM
 
 # CANT-329: the link-detection table (schema/vectors/link-detection.json) is the
 # only definition of which URL a draft previews; web, the Dart client and the
 # app all assert it. A table that cannot fail proves nothing, so each client's
 # rule is edited in turn (the trailing-punctuation set loses its `)`) and its
-# own test must go red. Same backup-and-trap discipline as the loop above, for
-# the same reason: a ^C must not leave a mutated rule behind.
+# own test must go red. Planted in a scratch copy, as above.
 step "CANT-329 · a deliberate edit to either client's detection rule fails its test"
-_mut_restore() { [ -n "${_mut_bak:-}" ] && [ -f "$_mut_bak" ] && cp "$_mut_bak" "$ROOT/$_mut_cur" && rm -f "$_mut_bak"; }
-trap _mut_restore EXIT INT TERM
-_mut_check() { # file, sed expression, label, test command (run in its own dir)
-  _mut_cur="$1"; _mut_bak="$(mktemp "${TMPDIR:-/tmp}/$(basename "$1").XXXXXX.bak")"
-  cp "$ROOT/$1" "$_mut_bak"
-  sed -i "$2" "$ROOT/$1"
-  if cmp -s "$ROOT/$1" "$_mut_bak"; then
-    cp "$_mut_bak" "$ROOT/$1"; rm -f "$_mut_bak"; _mut_bak=""
+_mut_check() { # file, sed expression, label, test dir, test command (run in the scratch copy)
+  if ! _scratch; then _scratch_clean; result 1 "$3: could not make the scratch copy"; return; fi
+  # The control: the test on the unplanted copy must pass, or "red" below only
+  # means "the copy is broken" and the proof proves nothing.
+  if ! (cd "$_scratch_dir/$4" && eval "$5") >/dev/null 2>&1; then
+    _scratch_clean
+    result 1 "$3: the control (the unplanted copy) did not pass, so a red here proves nothing"
+    return
+  fi
+  cp "$_scratch_dir/$1" "$_scratch_dir/.before"
+  sed -i "$2" "$_scratch_dir/$1"
+  if cmp -s "$_scratch_dir/$1" "$_scratch_dir/.before"; then
+    _scratch_clean
     result 1 "$3: the mutation did not apply (the rule moved; update this step)"
     return
   fi
-  (cd "$ROOT/$4" && eval "$5") >/dev/null 2>&1
+  (cd "$_scratch_dir/$4" && eval "$5") >/dev/null 2>&1
   rc=$?
-  cp "$_mut_bak" "$ROOT/$1"; rm -f "$_mut_bak"; _mut_bak=""
+  _scratch_clean
   [ $rc -ne 0 ]; result $? "$3"
 }
 _mut_check web/src/linkpreview.ts 's/\[\.,;:!?)\]+\$/[.,;:!?]+$/' "a mutated web rule fails npm run test:linkpreview" web 'npm run --silent test:linkpreview'
@@ -731,8 +750,10 @@ step "CANT-13 · log_seq is never described as per-account"
 #             something it did not say at the time is its own dishonesty;
 #             SPIKE-RESULTS.md carries the correction note instead.
 #   verify.sh this guard, which has to name the phrase in order to forbid it.
-scan_account_global() {
-  git -C "$ROOT" grep -Il --untracked "account-global" -- . ':!spike' ':!verify.sh' 2>/dev/null | while read -r f; do
+scan_account_global() { # optional $1: scan this plain directory (the probe's scratch copy) instead of the repo
+  local d="${1:-$ROOT}" mode=--untracked
+  [ -n "${1:-}" ] && mode=--no-index
+  git -C "$d" grep -Il $mode "account-global" -- . ':!spike' ':!verify.sh' 2>/dev/null | while read -r f; do
     awk -v F="$f" '
       { c=b; b=a; a=$0
         if (a ~ /account-global/) {
@@ -740,21 +761,22 @@ scan_account_global() {
           if (w !~ /earlier draft|known-wrong|corrected|NOT ONE PER ACCOUNT|superseded/)
             printf "%s:%d\n", F, NR
         }
-      }' "$ROOT/$f" 2>/dev/null
+      }' "$d/$f" 2>/dev/null
   done
 }
 bad=$(scan_account_global)
 [ -z "$bad" ]; result $? "no uncorrected use$( [ -n "$bad" ] && printf ' — %s' "$(echo "$bad" | tr '\n' ' ')" )"
 
 # And the guard is proved to bite, because the version before it did not.
-printf 'log_seq is account-global.\n' > "$ROOT/.guardprobe.md"
-probe=$(scan_account_global)
-rm -f "$ROOT/.guardprobe.md"
+# CANT-482: planted in a scratch directory, never the tree.
+probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/catenary-probe.XXXXXX")" && printf 'log_seq is account-global.\n' > "$probe_dir/guardprobe.md"
+probe=$(scan_account_global "$probe_dir")
+rm -rf "$probe_dir"
 [ -n "$probe" ]; result $? "a planted line makes it fail"
 
 step "CANT-87 · this run's logs cannot be read or truncated by another run"
 # The bug this replaced was a check that went GREEN because a concurrent run
-# damaged its input — which the CANT-12 comment above calls worse than no check
+# damaged its input — which is worse than no check
 # at all. So the fix gets the same treatment as the guard above it: proved here,
 # not asserted in a commit message.
 #
