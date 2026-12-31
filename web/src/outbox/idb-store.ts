@@ -9,13 +9,15 @@
  *
  * THE CONNECTION IS NOT FOR LIFE (CANT-488, as CANT-408 for `catenary`). It
  * is a `CatenaryConnection`: closed under the tab by another tab's upgrade or
- * by the browser, it is reopened by the next use. A stored schema newer than
- * this tab's code is `ReloadNeeded`, never a write through the old one. A
- * database that comes back EMPTY (site data cleared) is refilled from the
- * outbox's memory before anything else touches it, so what the UI shows queued
- * is held somewhere durable. An `add` whose transaction's completion was never
- * seen looks the row up by its clientId before it reports failure: a message
- * is never both reported lost and kept.
+ * by the browser, it is reopened at once. A stored schema newer than this
+ * tab's code is `ReloadNeeded`, never a write through the old one. A reopen
+ * that CREATES the database (site data cleared, or a delete) is refilled from
+ * the outbox's memory before anything else touches it, so what the UI shows
+ * queued is held somewhere durable; a database merely emptied by another tab's
+ * delete is never refilled. An `add` whose transaction's completion was never
+ * seen looks the row up by its clientId before it reports failure, so a
+ * committed message is not reported lost. BEST EFFORT: if that lookup itself
+ * cannot run, the original error is raised.
  *
  * STRICT DURABILITY ON EVERY ENTRY WRITE. Chromium's default is relaxed, where
  * `complete` means visible to other transactions rather than flushed, and a row
@@ -71,7 +73,8 @@ export class IdbOutboxStore implements OutboxStore {
       factory: deps.factory,
       name,
       steps: STEPS,
-      afterReopen: (db) => (self ? self.refill(db) : Promise.resolve()),
+      afterReopen: (db, created) => (self && created ? self.refill(db) : Promise.resolve()),
+      eager: true,
     })
     self = new IdbOutboxStore(conn, deps.keyRange, faults)
     return self
@@ -81,9 +84,11 @@ export class IdbOutboxStore implements OutboxStore {
     this.snapshot = snapshot
   }
 
-  /** A reopened database with no rows, under a tab that holds some: put them
-   *  back, in one strict transaction, before the handle is handed out. A
-   *  database that still has rows lost nothing and is left alone. */
+  /** A reopen that CREATED the database (it was cleared or deleted under the
+   *  tab), under a tab that holds entries: put them back, in one strict
+   *  transaction, before the handle is handed out. An empty database that this
+   *  open did not create was emptied by another tab's delete, and is left
+   *  alone: refilling it would undo that. */
   private refill(db: IDBDatabase): Promise<void> {
     const held = this.snapshot?.() ?? []
     if (held.length === 0) return Promise.resolve()
@@ -93,6 +98,7 @@ export class IdbOutboxStore implements OutboxStore {
       const count = store.count()
       count.onsuccess = () => {
         if (count.result === 0) for (const e of held) store.put(e)
+        // (A fresh tab that wrote first makes this a no-op; best effort.)
       }
       tx.oncomplete = () => resolve()
       tx.onabort = () => reject(tx.error ?? new Error('outbox refill aborted'))

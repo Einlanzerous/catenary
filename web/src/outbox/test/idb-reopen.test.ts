@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { IDBFactory, IDBKeyRange as FakeKeyRange, forceCloseDatabase } from 'fake-indexeddb'
 import { IdbOutboxStore, OUTBOX_DB } from '../idb-store'
 import { Outbox } from '../outbox'
-import { ReloadNeeded } from '../../transport/db'
+import { CatenaryConnection, ReloadNeeded } from '../../transport/db'
 import type { OutboxEntry, OutboxTransport } from '../types'
 import type { Uuid } from '@/wire/generated'
 
@@ -140,4 +140,58 @@ test('a database cleared under the tab comes back with the outbox’s messages i
   assert.deepEqual(outbox.view().items.map((i) => i.entry.text), ['one', 'two', 'three'])
   outbox.close()
   store.close()
+})
+
+test('a database cleared under an idle tab is refilled at once, not at the next use', async () => {
+  const { real, factory } = rig()
+  const store = await open(factory)
+  const transport: OutboxTransport = { isReady: () => false, isTerminal: () => false, sendFrame() {}, subscribe: () => () => {} }
+  const outbox = await Outbox.open({ store, transport, accountId: ACCOUNT, channel: null, mintId: () => id(1) })
+  await outbox.compose({ conversationId: CONV, text: 'one' })
+  await new Promise<void>((resolve) => {
+    real.deleteDatabase(OUTBOX_DB).onsuccess = () => resolve()
+  })
+  // Nothing touches the store; a second connection reads what is durable.
+  await new Promise((r) => setTimeout(r, 50))
+  const other = await open(real)
+  assert.deepEqual((await other.list()).map((e) => e.text), ['one'])
+  other.close()
+  outbox.close()
+  store.close()
+})
+
+test('a row discarded in another tab is not brought back when this tab reopens', async () => {
+  const { factory, opened } = rig()
+  const store = await open(factory)
+  const transport: OutboxTransport = { isReady: () => false, isTerminal: () => false, sendFrame() {}, subscribe: () => () => {} }
+  const outbox = await Outbox.open({ store, transport, accountId: ACCOUNT, channel: null, mintId: () => id(1) })
+  await outbox.compose({ conversationId: CONV, text: 'one' })
+  const b = await open(factory)
+  kill(opened[0])
+  await b.delete(id(1))
+  await new Promise((r) => setTimeout(r, 50))
+  assert.deepEqual(await store.list(), [], 'the discard stands')
+  b.close()
+  outbox.close()
+  store.close()
+})
+
+test('a connection that dies while its reopen is being prepared is not installed dead', async () => {
+  const { factory, opened } = rig()
+  let killed = false
+  const conn = await CatenaryConnection.open({
+    factory,
+    name: 'x',
+    steps: [(d) => void d.createObjectStore('s')],
+    afterReopen: async (db) => {
+      if (killed) return
+      killed = true
+      kill(db)
+    },
+  })
+  kill(opened[0])
+  const db = await conn.db()
+  const tx = db.transaction('s', 'readonly')
+  assert.ok(tx, 'a live handle')
+  conn.close()
 })
