@@ -618,6 +618,17 @@ watch(
   min-width: 0;
   overflow: hidden;
   background: var(--surface-base);
+
+  /* CANT-389, canvas 10 WIDE-A: the header, the thread and the composer share
+   * one column, 72 gutter + 16 + 74ch + 16 + 96 status, centered in the pane.
+   * `--col-edge` is the margin each side of it: nothing until the pane is wider
+   * than the column, so below that the column fills the pane and there is no
+   * breakpoint. `--col-gap` is the same without the floor: the title reaches the
+   * text edge only once the margin is wide enough to put it there. Each of the three is a direct child of this pane, so the
+   * percentage reads the pane's width. A layout measure, not a design token. */
+  --col-w: 1000px;
+  --col-gap: calc((100% - var(--col-w)) / 2);
+  --col-edge: max(0px, var(--col-gap));
 }
 
 .head {
@@ -626,7 +637,10 @@ watch(
   display: flex;
   gap: 14px;
   align-items: center;
-  padding: 0 var(--s6);
+  /* The title sits on the text edge, 88px into the column; the actions end
+   * where the status column ends. Narrower than the column, as it was. */
+  padding: 0 calc(var(--col-edge) + var(--s6)) 0
+    max(var(--s6), calc(var(--col-gap) + var(--gutter-w) + var(--s4)));
   background: var(--surface-rail);
   border-bottom: 1px solid var(--line-hair);
 }
@@ -686,7 +700,9 @@ watch(
 .stream {
   flex: 1 1 0;
   min-height: 0;
-  padding: 10px 0 0;
+  /* The scroller stays the pane's full width so its scrollbar stays at the
+   * pane's edge; the rows are what the column holds. */
+  padding: 10px var(--col-edge) 0;
 }
 /* The pane clips an outline drawn outside the stream, so it is drawn inside. */
 .stream:focus-visible {

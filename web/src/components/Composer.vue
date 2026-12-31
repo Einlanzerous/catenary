@@ -342,7 +342,11 @@ const grow = () => {
 
 <style scoped>
 .composer {
-  padding: 12px var(--s6) 14px;
+  /* CANT-389: the field starts on the text edge and ends with the column; see
+   * Thread.vue for `--col-edge`. Both fall back to the old 24px where the pane
+   * is no wider than the column. */
+  padding: 12px calc(var(--col-edge, 0px) + var(--s6)) 14px
+    max(var(--s6), calc(var(--col-gap, 0px) + var(--gutter-w) + var(--s4)));
   background: var(--surface-rail);
   border-top: 1px solid var(--line-hair);
 }
