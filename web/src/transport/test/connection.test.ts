@@ -8,9 +8,10 @@ import assert from 'node:assert/strict'
 import { IDBFactory, forceCloseDatabase } from 'fake-indexeddb'
 import { enrollCredential, IdbCredentialStore } from '../credential-store'
 import { CatenaryConnection, ReloadNeeded, UPGRADES, openCatenaryDb } from '../db'
-import { IdbJournal, JournalWriteAborted } from '../idb-journal'
+import { IdbJournal, JournalStale, JournalWriteAborted } from '../idb-journal'
 import { browserLock } from '../seams'
 import { enrolled } from './credential-harness'
+import { bootstrapPage, message } from './harness'
 
 const kill = (db: IDBDatabase) => forceCloseDatabase(db as never)
 
@@ -132,4 +133,22 @@ test('a database deleted under the tab is reopened empty, not left dead', async 
   assert.notEqual(again, first)
   assert.ok(again.objectStoreNames.contains('credential'))
   conn.close()
+})
+
+test('a journal over a database cleared under the tab refuses its next write as stale, and never stores its old cursor over no history', async () => {
+  const factory = new IDBFactory()
+  const faults = { cursorOnLiveFrames: false, dedupeByLogSeq: false, keepHeldConversation: false }
+  const journal = await IdbJournal.open({ factory })
+  await journal.applyPage(bootstrapPage(3, [message(1), message(2), message(3)]), faults)
+  assert.equal(journal.cursor(), 3)
+  await new Promise<void>((resolve) => {
+    factory.deleteDatabase('catenary').onsuccess = () => resolve()
+  })
+  await assert.rejects(journal.applyPage(bootstrapPage(4, [message(4)]), faults), JournalStale)
+  assert.equal(journal.cursor(), null, 'the mirror reloaded what the database holds: nothing')
+  assert.equal(journal.messageCount(), 0)
+  journal.close()
+  const reopened = await IdbJournal.open({ factory })
+  assert.equal(reopened.cursor(), null)
+  reopened.close()
 })

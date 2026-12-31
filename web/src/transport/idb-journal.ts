@@ -262,7 +262,12 @@ export class IdbJournal extends StagedJournal {
           storedOwner = ((heldOwner?.result as JournalRecord | undefined)?.value ?? null) as Uuid | null
           const storedGeneration = ((heldGeneration.result as JournalRecord | undefined)?.value ?? null) as string | null
           const storedCursor = ((heldCursor.result as JournalRecord | undefined)?.value ?? null) as number | null
-          if (!d.wiped && !this.opts.ignoreGeneration && storedGeneration !== this.generation) throw new JournalStale(d.source)
+          // A database that lost what the mirror holds (cleared under the tab and
+          // reopened empty) reads like a never-wiped one: generation null on both
+          // sides. A stored cursor of null under a mirror that has one is that
+          // case, and the mirror's cursor must not be written over no history.
+          const lost = storedCursor === null && this.s.cursor !== null
+          if (!d.wiped && !this.opts.ignoreGeneration && (storedGeneration !== this.generation || lost)) throw new JournalStale(d.source)
           const cursor = d.wiped || storedCursor === null || (d.cursor !== null && d.cursor > storedCursor) ? d.cursor : storedCursor
           this.puts(tx, d, part, generation, cursor, storedOwner)
         } catch (e) {
