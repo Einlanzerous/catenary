@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.36.0](https://github.com/Einlanzerous/catenary/compare/v0.35.0...v0.36.0) (2026-12-31)
+
+
+### Features
+
+* **app:** CANT-476 — offline and failed photo states ([#363](https://github.com/Einlanzerous/catenary/issues/363)) ([c4b349d](https://github.com/Einlanzerous/catenary/commit/c4b349d0aa835863fcc5c3aa3bb32dd0d7ccefe4))
+* **app:** CANT-477 — full-screen photo viewer ([#368](https://github.com/Einlanzerous/catenary/issues/368)) ([f9b06fd](https://github.com/Einlanzerous/catenary/commit/f9b06fd69f2681f57c52ee4d6b27ca79ccf5e068))
+* **web:** the return control as canvas section 05 draws it (CANT-483) ([#365](https://github.com/Einlanzerous/catenary/issues/365)) ([3347005](https://github.com/Einlanzerous/catenary/commit/3347005f912e6795f2fd49451c8ab373ee097138))
+* **web:** wide desktop centered thread column and horizontal link cards, WIDE-A (CANT-389) ([#371](https://github.com/Einlanzerous/catenary/issues/371)) ([c5a0316](https://github.com/Einlanzerous/catenary/commit/c5a03166827b5798bc88fbe6ce79a0b4299cc4ae))
+* **wire:** CANT-485 — User.kind on the wire, emitted only for a bot (CANT-76) ([#367](https://github.com/Einlanzerous/catenary/issues/367)) ([90578cc](https://github.com/Einlanzerous/catenary/commit/90578ccf683ecd73147105fa88248740ffacf300))
+
+
+### Bug Fixes
+
+* **cli:** CANT-417 — migrate refuses flag-like and negative arguments before connecting ([#359](https://github.com/Einlanzerous/catenary/issues/359)) ([b5050b1](https://github.com/Einlanzerous/catenary/commit/b5050b1540da08f9bc09e07f2d9c7e06e952339f))
+* **web:** CANT-408 — reopen an IndexedDB connection closed under a running tab ([#362](https://github.com/Einlanzerous/catenary/issues/362)) ([bc38dc2](https://github.com/Einlanzerous/catenary/commit/bc38dc22134274441d2bb6e4109294f567578509))
+* **web:** CANT-488 — reopen the outbox's IndexedDB connection closed under a running tab ([#369](https://github.com/Einlanzerous/catenary/issues/369)) ([0848a9e](https://github.com/Einlanzerous/catenary/commit/0848a9ea7d000798d99aeb1253e8fc54c5133b07))
+
 ## [0.35.0](https://github.com/Einlanzerous/catenary/compare/v0.34.0...v0.35.0) (2026-12-30)
 
 
