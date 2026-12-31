@@ -5,9 +5,11 @@
 //
 // NOTHING HERE RETRIES ON ITS OWN. A picture that did not load is asked for
 // again only when the source says so (`PictureSource.retry`), and one it says
-// is permanent is never asked for again. Any network is used (CANT-449
-// ruling 6).
+// is permanent is never asked for again. THE ONE EXCEPTION IS A PERSON: RETRY
+// (CANT-476) asks again, once per press, whatever the picture failed with.
+// Any network is used (CANT-449 ruling 6).
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -73,9 +75,25 @@ ImageProvider coverSized(ImageProvider image, {required Size box, required int w
 /// Bytes of a download so far, and the whole length where it was declared.
 typedef PictureDownload = ({int received, int? total});
 
+/// Why a picture is not here (CANT-476, M-IMG-01).
+enum PictureFailure {
+  /// The device has no network. Nothing to press: it loads when one returns.
+  offline,
+
+  /// It did not arrive though the device is online, or it would not decode. A
+  /// person may ask again ([PictureState.retry]).
+  failed,
+}
+
 /// What there is of one picture now.
 final class PictureState {
-  const PictureState({this.image, this.download, required this.broken});
+  const PictureState({this.image, this.download, this.failure, required this.retry, required this.broken});
+
+  /// Set once the load has ended with no picture, until something asks again.
+  final PictureFailure? failure;
+
+  /// A person asked again: loads it now, past anything remembered against it.
+  final VoidCallback retry;
 
   /// The picture, once its bytes are here. Drawn by the caller, through
   /// [coverSized].
@@ -111,6 +129,7 @@ class _PictureBuilderState extends State<PictureBuilder> {
   PictureDownload? _download;
   var _loading = false;
   var _over = false;
+  PictureFailure? _failure;
 
   /// Which picture an answer is for: it moves when the URL or the session does.
   var _generation = 0;
@@ -149,12 +168,25 @@ class _PictureBuilderState extends State<PictureBuilder> {
     _download = null;
     _loading = false;
     _over = false;
+    _failure = null;
     _load();
   }
 
   void _again() {
     if (!mounted || _image != null || _loading || _over) return;
     setState(_load);
+  }
+
+  /// A person pressed RETRY. Not a loop: one press, one request.
+  void _retryNow() {
+    final url = _url;
+    if (!mounted || url == null || _image != null || _loading) return;
+    // The store forgets what it held against the URL before this returns.
+    unawaited(_source?.retryPicture(url));
+    setState(() {
+      _over = false;
+      _load();
+    });
   }
 
   /// Starts a load. Called where a build follows: it sets no state itself
@@ -166,6 +198,7 @@ class _PictureBuilderState extends State<PictureBuilder> {
     final generation = _generation;
     bool current() => mounted && generation == _generation;
     _loading = true;
+    _failure = null;
     final held = source.holds(url);
     _download = held ? null : (received: 0, total: null);
     source.load(url, onProgress: (received, total) {
@@ -180,6 +213,9 @@ class _PictureBuilderState extends State<PictureBuilder> {
             _image = PictureImage(scope: _scope, url: url, bytes: bytes);
           case PictureNotLoaded(:final permanent):
             _over = permanent;
+            // Offline is the device's word, and only for a failure asking
+            // again could mend: a refusal is not for want of a network.
+            _failure = !permanent && source.offline ? PictureFailure.offline : PictureFailure.failed;
         }
       });
     });
@@ -190,8 +226,16 @@ class _PictureBuilderState extends State<PictureBuilder> {
     if (_over || url == null) return;
     _over = true;
     _source?.forget(url);
+    // Drawn after this frame, which is the one that found the bytes bad.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _url != url) return;
+      setState(() {
+        _image = null;
+        _failure = PictureFailure.failed;
+      });
+    });
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, PictureState(image: _image, download: _download, broken: _broken));
+  Widget build(BuildContext context) => widget.builder(context, PictureState(image: _image, download: _download, failure: _image == null ? _failure : null, retry: _retryNow, broken: _broken));
 }

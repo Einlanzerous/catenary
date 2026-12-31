@@ -40,6 +40,14 @@ final class FakePictures implements PictureSource {
   Future<void> forget(String url) async => forgotten.add(url);
 
   @override
+  bool offline = false;
+
+  final retried = <String>[];
+
+  @override
+  Future<void> retryPicture(String url) async => retried.add(url);
+
+  @override
   Listenable get retry => again;
 }
 

@@ -19,6 +19,14 @@ abstract interface class PictureSource {
   /// `AppStore.forgetPicture`.
   Future<void> forget(String url);
 
+  /// Whether the device has reported it has no network. False only once it has
+  /// said so: not knowing is not offline.
+  bool get offline;
+
+  /// A person pressed RETRY (`AppStore.retryPicture`): the next [load] of
+  /// [url] asks the server again, whatever it was refused with before.
+  Future<void> retryPicture(String url);
+
   /// `AppStore.pictureRetry`.
   Listenable get retry;
 

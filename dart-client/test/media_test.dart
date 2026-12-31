@@ -324,6 +324,20 @@ void main() {
       expect(await r.get('other'), fetched);
     });
 
+    test('only a person\'s retry asks again for a 403, and only for that picture', () async {
+      final r = await Rig.make();
+      r.media = (_) => status(403);
+      expect(await r.get('a'), failed(MediaFailure.gone));
+      expect(await r.get('b'), failed(MediaFailure.gone));
+      r.media = null;
+      r.fetcher.retryFailed();
+      expect(await r.get('a'), failed(MediaFailure.gone));
+      r.fetcher.retry(r.fetcher.ref(served('a'))!);
+      expect(await r.get('a'), fetched);
+      expect(await r.get('b'), failed(MediaFailure.gone));
+      expect(r.pictures.length, 3);
+    });
+
     test('after a 5xx, a hop\'s 401, a page or a network failure it is asked again only after retryFailed', () async {
       final r = await Rig.make();
       final answers = <FutureOr<MediaAnswer> Function(MediaExchange)>[
@@ -368,6 +382,28 @@ void main() {
       expect(r.fetcher.pairMoved(), isTrue);
       expect(r.fetcher.pairMoved(), isFalse, reason: 'once');
       expect(await r.get('other'), fetched);
+    });
+
+    test('a person\'s retry sends one request past a refused token and leaves the refusal for pairMoved', () async {
+      final r = await Rig.make();
+      r.valid.clear();
+      r.refresh = unreachable;
+      expect(await r.get('a'), failed(MediaFailure.unauthorized));
+      final sent = r.pictures.length;
+      expect(await r.get('b'), failed(MediaFailure.unauthorized));
+      expect(r.pictures.length, sent, reason: 'nobody asks again by itself');
+      r.fetcher.retry(r.fetcher.ref(served('b'))!);
+      expect(await r.get('b'), failed(MediaFailure.unauthorized));
+      expect(r.pictures.length, sent + 1, reason: 'one press, one request');
+      expect(await r.get('b'), failed(MediaFailure.unauthorized));
+      expect(r.pictures.length, sent + 1);
+
+      r.refresh = null;
+      expect(await r.cred.refreshAfter401('access-0'), RefreshOutcome.held);
+      r.clock.jump(minute);
+      r.cred.answered();
+      expect(await r.cred.refreshAfter401('access-0'), RefreshOutcome.refreshed);
+      expect(r.fetcher.pairMoved(), isTrue, reason: 'the retry did not spend the others\' refusal');
     });
 
     test('a database error answers 401 to a good token: asking resumes after a successful refresh', () async {

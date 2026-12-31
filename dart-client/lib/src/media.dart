@@ -115,6 +115,7 @@ final class MediaFetcher {
 
   final _gone = <String>{};
   final _failed = <String>{};
+  final _forced = <String>{};
   final _flights = <String, _Flight>{};
   final _aborts = <Completer<void>>{};
 
@@ -167,6 +168,19 @@ final class MediaFetcher {
   /// want of an answer may be asked for again.
   void retryFailed() => _failed.clear();
 
+  /// A person asked for [ref] again: whatever was remembered against it, a
+  /// refusal included, is forgotten, so the next [fetch] goes out. Nothing calls
+  /// this by itself.
+  ///
+  /// A refusal of the access token is the one mark that is not this picture's
+  /// alone: [pairMoved] reads it for every picture. So it is not cleared here;
+  /// this picture's next fetch is let past it, once, and sends the request.
+  void retry(MediaRef ref) {
+    _gone.remove(ref._id);
+    _failed.remove(ref._id);
+    _forced.add(ref._id);
+  }
+
   /// [ref]'s bytes turned out to be no picture: it is not asked for again.
   void giveUp(MediaRef ref) => _gone.add(ref._id);
 
@@ -190,6 +204,7 @@ final class MediaFetcher {
 
   Future<MediaResult> _run(MediaRef ref, _Flight flight) async {
     final id = ref._id;
+    final forced = _forced.remove(id);
     if (_closed) return const MediaFailed(MediaFailure.closed);
     if (_gone.contains(id)) return const MediaFailed(MediaFailure.gone);
     if (_failed.contains(id)) return const MediaFailed(MediaFailure.unavailable);
@@ -218,7 +233,7 @@ final class MediaFetcher {
     var retried = false;
     while (true) {
       if (_closed) return const MediaFailed(MediaFailure.closed);
-      if (cred.accessToken == _refused) return const MediaFailed(MediaFailure.unauthorized);
+      if (cred.accessToken == _refused && !forced) return const MediaFailed(MediaFailure.unauthorized);
       final MediaAnswer res;
       try {
         res = await _send(ref, cred.accessToken, flight);
