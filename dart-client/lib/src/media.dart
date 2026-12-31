@@ -167,6 +167,15 @@ final class MediaFetcher {
   /// want of an answer may be asked for again.
   void retryFailed() => _failed.clear();
 
+  /// A person asked for [ref] again: whatever was remembered against it, a
+  /// refusal included, is forgotten, so the next [fetch] goes out. Nothing calls
+  /// this by itself.
+  void retry(MediaRef ref) {
+    _gone.remove(ref._id);
+    _failed.remove(ref._id);
+    _refused = null;
+  }
+
   /// [ref]'s bytes turned out to be no picture: it is not asked for again.
   void giveUp(MediaRef ref) => _gone.add(ref._id);
 

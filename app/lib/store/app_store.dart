@@ -508,6 +508,13 @@ final class AppStore extends ChangeNotifier {
   /// fetched again.
   Future<void> forgetPicture(String servedUrl, {bool thumb = false}) async => _session?.pictures.forget(servedUrl, thumb: thumb);
 
+  /// Whether the network has reported it is gone.
+  bool get picturesOffline => _online == false;
+
+  /// A person pressed RETRY on a picture: the next [loadPicture] of it goes to
+  /// the server, whatever failed it before. Nothing calls this by itself.
+  Future<void> retryPicture(String servedUrl, {bool thumb = false}) async => _session?.pictures.retry(servedUrl, thumb: thumb);
+
   /// Changes when a picture that was not loaded is worth asking for again:
   /// connectivity returned, a conversation was reopened, or the access token a
   /// picture was refused with has been replaced. A widget showing a blurhash
@@ -1169,6 +1176,12 @@ final class _StorePictures implements PictureSource {
 
   @override
   Future<void> forget(String url) => _store.forgetPicture(url);
+
+  @override
+  bool get offline => _store.picturesOffline;
+
+  @override
+  Future<void> retryPicture(String url) => _store.retryPicture(url);
 
   @override
   Listenable get retry => _store.pictureRetry;

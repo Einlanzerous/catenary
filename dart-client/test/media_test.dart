@@ -324,6 +324,20 @@ void main() {
       expect(await r.get('other'), fetched);
     });
 
+    test('only a person\'s retry asks again for a 403, and only for that picture', () async {
+      final r = await Rig.make();
+      r.media = (_) => status(403);
+      expect(await r.get('a'), failed(MediaFailure.gone));
+      expect(await r.get('b'), failed(MediaFailure.gone));
+      r.media = null;
+      r.fetcher.retryFailed();
+      expect(await r.get('a'), failed(MediaFailure.gone));
+      r.fetcher.retry(r.fetcher.ref(served('a'))!);
+      expect(await r.get('a'), fetched);
+      expect(await r.get('b'), failed(MediaFailure.gone));
+      expect(r.pictures.length, 3);
+    });
+
     test('after a 5xx, a hop\'s 401, a page or a network failure it is asked again only after retryFailed', () async {
       final r = await Rig.make();
       final answers = <FutureOr<MediaAnswer> Function(MediaExchange)>[

@@ -9,9 +9,12 @@
 //   loaded   the photo, covering the box
 //   footer   filename, pixel size, and the byte size once loaded
 //
-// A photo that could not be had keeps its blurhash, with nothing added: the
-// offline and failed states of M-IMG-01 are CANT-476's, and there is no
-// viewer to open (CANT-477).
+// M-IMG-01 (CANT-476), in the same box:
+//   offline  the blurhash, `OFFLINE` bottom left, and no button (M16): it loads
+//            by itself when the network returns
+//   failed   the blurhash, `COULDN'T LOAD` bottom left and a 44px RETRY centered,
+//            for a photo that failed with the device online
+// Neither is red (M15): `signal.fault` is a message that failed to send.
 
 import 'package:flutter/material.dart';
 
@@ -117,9 +120,43 @@ class ImageBlock extends StatelessWidget {
             },
           ),
         if (download != null) Positioned(left: 10, bottom: 10, child: _loading(context, t, download)),
+        if (download == null && fetched == null && picture.failure != null) ...[
+          Positioned(left: 10, bottom: 10, child: _tag(t, picture.failure == PictureFailure.offline ? 'OFFLINE' : 'COULDN\u2019T LOAD')),
+          if (picture.failure == PictureFailure.failed) Center(child: _retry(t, picture.retry)),
+        ],
       ],
     );
   }
+
+  Widget _tag(CatenaryTokens t, String text) => Container(
+        color: t.surfaceBase.withValues(alpha: 0.82),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: Text(
+          text,
+          key: const ValueKey('photo-failure'),
+          style: TextStyle(fontFamily: fontMono, fontSize: 9, height: 12 / 9, letterSpacing: 1.08, color: t.textPrimary),
+        ),
+      );
+
+  Widget _retry(CatenaryTokens t, VoidCallback onPressed) => Semantics(
+        button: true,
+        label: 'Retry loading ${image.filename}',
+        excludeSemantics: true,
+        child: GestureDetector(
+          key: const ValueKey('photo-retry'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onPressed,
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            decoration: BoxDecoration(color: t.surfaceBase.withValues(alpha: 0.82), border: Border.all(color: t.textSecondary)),
+            child: Center(
+              widthFactor: 1,
+              child: Text('RETRY', style: TextStyle(fontFamily: fontMono, fontSize: 10.5, height: 1, letterSpacing: 1.47, color: t.textPrimary)),
+            ),
+          ),
+        ),
+      );
 
   Widget _loading(BuildContext context, CatenaryTokens t, PictureDownload download) {
     // The length the server declared, or the one the message carries.

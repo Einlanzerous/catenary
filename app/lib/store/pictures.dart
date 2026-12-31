@@ -79,6 +79,13 @@ final class SessionPictures {
     if (name != null) _cache?.remove(name);
   }
 
+  /// A person pressed RETRY on [servedUrl]: it is asked for again, whatever
+  /// failed it before, permanent or not.
+  void retry(String servedUrl, {bool thumb = false}) {
+    final ref = _fetcher.ref(servedUrl, thumb: thumb);
+    if (ref != null) _fetcher.retry(ref);
+  }
+
   void retryFailed() => _fetcher.retryFailed();
 
   bool pairMoved() => _fetcher.pairMoved();

@@ -6,6 +6,7 @@ import 'package:catenary/fixtures.dart' show fixtureHashCool;
 import 'package:catenary/store/conversation.dart';
 import 'package:catenary/store/picture_source.dart';
 import 'package:catenary/theme.dart';
+import 'package:catenary/tokens.dart';
 import 'package:catenary/widgets/blurhash.dart';
 import 'package:catenary/widgets/photo.dart';
 import 'package:catenary/widgets/picture.dart';
@@ -73,24 +74,125 @@ void main() {
     expect(row(tester), before);
   });
 
-  testWidgets('a failed photo keeps its blurhash, at the same height, with nothing added', (tester) async {
-    for (final permanent in [false, true]) {
-      final source = FakePictures();
-      await tester.pumpWidget(app(source, photo()));
-      final before = row(tester);
-      source.asked.single.answer.complete(PictureNotLoaded(permanent: permanent));
-      await tester.pump();
-      expect(find.byType(BlurhashFill), findsOneWidget);
-      expect(picture, findsNothing);
-      expect(loading(tester), isNull);
-      expect(footerSize(tester), '3024×2016');
-      expect(find.descendant(of: find.byType(ImageBlock), matching: find.byType(Text)), findsNWidgets(2), reason: 'filename and size only');
-      expect(row(tester), before);
+  String? tag(WidgetTester tester) {
+    final f = find.byKey(const ValueKey('photo-failure'));
+    return f.evaluate().isEmpty ? null : tester.widget<Text>(f).data;
+  }
+
+  final retry = find.byKey(const ValueKey('photo-retry'));
+
+  testWidgets('offline keeps the blurhash, says OFFLINE, has no button, and loads by itself on return', (tester) async {
+    final source = FakePictures()..offline = true;
+    final bytes = await png(tester, 600, 400);
+    await tester.pumpWidget(app(source, photo()));
+    final before = row(tester);
+    source.asked.single.answer.complete(const PictureNotLoaded());
+    await tester.pump();
+    expect(find.byType(BlurhashFill), findsOneWidget);
+    expect(picture, findsNothing);
+    expect(tag(tester), 'OFFLINE');
+    expect(retry, findsNothing);
+    expect(loading(tester), isNull);
+    expect(row(tester), before);
+
+    source.offline = false;
+    source.again.value++;
+    await tester.pump();
+    expect(source.asked.length, 2);
+    expect(tag(tester), isNull);
+    expect(loading(tester), 'LOADING · 0%');
+    source.asked.last.answer.complete(PictureLoaded(bytes));
+    await decoded(tester);
+    expect(picture, findsOneWidget);
+    expect(tag(tester), isNull);
+    expect(row(tester), before);
+  });
+
+  testWidgets('a failure while online says COULDN\u2019T LOAD with a 44 px RETRY that asks again, once per press', (tester) async {
+    final source = FakePictures();
+    final bytes = await png(tester, 600, 400);
+    await tester.pumpWidget(app(source, photo()));
+    final before = row(tester);
+    source.asked.single.answer.complete(const PictureNotLoaded());
+    await tester.pump();
+    expect(tag(tester), 'COULDN\u2019T LOAD');
+    expect(find.byType(BlurhashFill), findsOneWidget);
+    expect(tester.getSize(retry).height, 44);
+    expect(tester.getSize(retry).width, lessThan(150), reason: 'a button, not a bar');
+    expect(row(tester), before);
+
+    await tester.tap(retry);
+    await tester.pump();
+    expect(source.retried, [url]);
+    expect(source.asked.length, 2);
+    expect(tag(tester), isNull);
+    expect(retry, findsNothing);
+    source.asked.last.answer.complete(PictureLoaded(bytes));
+    await decoded(tester);
+    expect(picture, findsOneWidget);
+    expect(retry, findsNothing);
+    expect(row(tester), before);
+  });
+
+  testWidgets('a permanent failure is not asked for again by itself, only by a person pressing RETRY', (tester) async {
+    final source = FakePictures();
+    await tester.pumpWidget(app(source, photo()));
+    source.asked.single.answer.complete(const PictureNotLoaded(permanent: true));
+    await tester.pump();
+    // Offline does not make a refusal a lack of network.
+    source.offline = true;
+    for (var i = 0; i < 3; i++) {
       source.again.value++;
       await tester.pump();
-      expect(source.asked.length, permanent ? 1 : 2);
+    }
+    expect(source.asked.length, 1, reason: 'nothing retries a permanent failure by itself');
+    expect(tag(tester), 'COULDN\u2019T LOAD');
+    await tester.tap(retry);
+    await tester.pump();
+    expect(source.retried, [url]);
+    expect(source.asked.length, 2);
+    // Failing again, it waits for the next press.
+    source.asked.last.answer.complete(const PictureNotLoaded(permanent: true));
+    await tester.pump();
+    source.again.value++;
+    await tester.pump();
+    expect(source.asked.length, 2);
+    expect(retry, findsOneWidget);
+  });
+
+  testWidgets('neither state uses the fault color', (tester) async {
+    final t = catenaryTheme(Brightness.dark);
+    final fault = t.extension<CatenaryTokens>()!.signalFault;
+    for (final offline in [true, false]) {
+      final source = FakePictures()..offline = offline;
+      await tester.pumpWidget(app(source, photo()));
+      source.asked.single.answer.complete(const PictureNotLoaded());
+      await tester.pump();
+      final colors = <Color>[];
+      void walk(Element e) {
+        final w = e.widget;
+        if (w is Text) colors.add(w.style?.color ?? const Color(0x00000000));
+        if (w is DecoratedBox && w.decoration is BoxDecoration) {
+          final d = w.decoration as BoxDecoration;
+          if (d.color != null) colors.add(d.color!);
+          if (d.border is Border) colors.add((d.border! as Border).top.color);
+        }
+        e.visitChildren(walk);
+      }
+
+      find.byType(ImageBlock).evaluate().single.visitChildren(walk);
+      expect(colors, isNot(contains(fault)));
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('bytes that will not decode are a failure a person can retry', (tester) async {
+    final source = FakePictures();
+    await tester.pumpWidget(app(source, photo()));
+    source.asked.single.answer.complete(PictureLoaded(Uint8List.fromList([1, 2, 3, 4])));
+    await decoded(tester);
+    expect(tag(tester), 'COULDN\u2019T LOAD');
+    expect(retry, findsOneWidget);
   });
 
   testWidgets('a photo the device holds says no LOADING', (tester) async {
