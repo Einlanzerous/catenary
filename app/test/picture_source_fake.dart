@@ -17,7 +17,7 @@ final class Asked {
   final answer = Completer<PictureLoad>();
 }
 
-final class FakePictures implements PictureSource {
+class FakePictures implements PictureSource {
   final asked = <Asked>[];
   final forgotten = <String>[];
   final held = <String>{};

@@ -37,6 +37,7 @@ import 'widgets/glyph.dart';
 import 'widgets/held_chip.dart';
 import 'widgets/link_card.dart';
 import 'widgets/photo.dart';
+import 'widgets/photo_viewer.dart';
 import 'widgets/pulse.dart';
 import 'widgets/status_mark.dart';
 import 'widgets/typing_row.dart';
@@ -635,6 +636,7 @@ class _ThreadLogState extends State<_ThreadLog> {
               onRetry: widget.onRetryMessage,
               onDiscard: widget.onDiscardMessage,
               onOpenLink: widget.onOpenLink,
+              conversationName: c.name,
             ),
         };
 
@@ -1167,7 +1169,7 @@ class _Rule extends StatelessWidget {
 
 /// One author's run of messages.
 class MessageGroup extends StatelessWidget {
-  const MessageGroup({super.key, required this.group, required this.memberCount, this.onRetry, this.onDiscard, this.onOpenLink});
+  const MessageGroup({super.key, required this.group, required this.memberCount, this.onRetry, this.onDiscard, this.onOpenLink, this.conversationName = ''});
 
   final GroupRow group;
   final int memberCount;
@@ -1178,6 +1180,9 @@ class MessageGroup extends StatelessWidget {
 
   /// Opens a link card's URL.
   final void Function(String url)? onOpenLink;
+
+  /// Named above a photo opened full screen.
+  final String conversationName;
 
   @override
   Widget build(BuildContext context) {
@@ -1263,7 +1268,7 @@ class MessageGroup extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ..._body(t, m),
+                  ..._body(context, t, m),
                   // RETRY and DELETE sit under the message they act on.
                   if (mine && m.status == MessageStatus.failed)
                     _FailedActions(
@@ -1297,7 +1302,7 @@ class MessageGroup extends StatelessWidget {
     );
   }
 
-  List<Widget> _body(CatenaryTokens t, ThreadMessage m) {
+  List<Widget> _body(BuildContext context, CatenaryTokens t, ThreadMessage m) {
     final text = m.text;
     final voice = m.voice;
     final image = m.image;
@@ -1333,7 +1338,10 @@ class MessageGroup extends StatelessWidget {
       if (image != null)
         Padding(
           padding: const EdgeInsets.only(top: 8, bottom: 4),
-          child: ImageBlock(image: image),
+          child: ImageBlock(
+            image: image,
+            onOpen: (picture) => openPhotoViewer(context, image: image, picture: picture, sender: m.mine ? 'You' : m.authorName, conversation: conversationName, at: m.at),
+          ),
         ),
     ];
   }

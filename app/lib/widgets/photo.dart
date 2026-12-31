@@ -14,6 +14,7 @@
 //            by itself when the network returns
 //   failed   the blurhash, `COULDN'T LOAD` bottom left and a 44px RETRY centered,
 //            for a photo that failed with the device online
+// A loaded photo opens full screen on a tap (`photo_viewer.dart`, CANT-477).
 // Neither is red (M15): `signal.fault` is a message that failed to send.
 
 import 'package:flutter/material.dart';
@@ -32,9 +33,13 @@ const double photoMaxHeight = 320;
 String megabytes(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 
 class ImageBlock extends StatelessWidget {
-  const ImageBlock({super.key, required this.image});
+  const ImageBlock({super.key, required this.image, this.onOpen});
 
   final ImageAttachment image;
+
+  /// A tap on a LOADED photo (CANT-477). A photo that has not arrived opens
+  /// nothing: there is nothing to see larger.
+  final void Function(ImageProvider picture)? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +47,7 @@ class ImageBlock extends StatelessWidget {
     final footer = TextStyle(fontFamily: fontMono, fontSize: 9, height: 12 / 9, color: t.textMeta, fontFeatures: const [FontFeature.tabularFigures()]);
     return PictureBuilder(
       url: image.url,
-      builder: (context, picture) => Container(
+      builder: (context, picture) => _opens(picture, Container(
         decoration: BoxDecoration(
           color: t.surfaceLift,
           border: Border.all(color: t.lineEdge),
@@ -79,7 +84,18 @@ class ImageBlock extends StatelessWidget {
             ),
           ],
         ),
-      ),
+      )),
+    );
+  }
+
+  Widget _opens(PictureState picture, Widget block) {
+    final open = onOpen;
+    if (open == null || picture.image == null) return block;
+    return Semantics(
+      button: true,
+      label: 'Open photo ${image.filename}',
+      excludeSemantics: true,
+      child: GestureDetector(key: const ValueKey('photo-open'), behavior: HitTestBehavior.opaque, onTap: () => open(picture.image!), child: block),
     );
   }
 
