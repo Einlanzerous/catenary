@@ -323,6 +323,56 @@ func clientConversationKind(v ConversationKind) ConversationKind {
 	return "unknown"
 }
 
+// What kind of account an author is: `person`, or `bot`, a service account that posts
+// through a bot token and reads by polling `/sync` (CANT-73). A bot is an author like
+// any other (`Message.author_id` names a User), so the kind is a label on the account
+// and changes nothing about how a message is stored or delivered. ABSENT MEANS
+// `person`, and the server emits `kind` ONLY for a bot, so every `User` a person has
+// ever been served as is byte-identical. THIS ENUM IS CLIENT-OPEN
+// (`x-catenary-client-open: true`, computed by the generator because it is reachable
+// from `SyncResponse`): a client that does not know a value decodes it to the
+// `unknown` sentinel and renders it as `person`, because absent already means `person`
+// and an unknown kind claims nothing more. `x-wire-version` stays 1 (CANT-74). A
+// client may use `bot` to label the author and to draw no typing indicator and no read
+// affordance for it; the wire itself carries no such rule.
+type UserKind string
+
+const (
+	UserKindPerson UserKind = "person"
+	UserKindBot    UserKind = "bot"
+)
+
+// Valid reports whether v is a value this schema version defines.
+func (v UserKind) Valid() bool {
+	switch v {
+	case UserKindPerson, UserKindBot:
+		return true
+	}
+	return false
+}
+
+// checkUserKind rejects a value this schema version does not define.
+func checkUserKind(v UserKind, p string) error {
+	if !v.Valid() {
+		return badf(p, "expected one of %s, got %q", "person|bot", string(v))
+	}
+	return nil
+}
+
+// IsUnknown reports whether v is the sentinel a client-side decode writes for
+// a value this schema version does not define (CANT-177). Valid is false for it.
+func (v UserKind) IsUnknown() bool { return v == "unknown" }
+
+// clientUserKind is checkUserKind on the client side: a value this schema
+// version does not define is reported once and becomes the sentinel.
+func clientUserKind(v UserKind) UserKind {
+	if v.Valid() {
+		return v
+	}
+	reportUnknown("UserKind", string(v))
+	return "unknown"
+}
+
 // The server-authoritative half of the message lifecycle from IDEA-23, and the ONLY
 // states that ever cross the wire.
 //
@@ -851,7 +901,8 @@ type User struct {
 	// Two letters for the avatar tile. Server-derived so web and Flutter cannot disagree
 	// about how to abbreviate a name — deriving this client-side is a two-implementation
 	// problem for zero benefit.
-	Initials *string `json:"initials,omitempty"`
+	Initials *string   `json:"initials,omitempty"`
+	Kind     *UserKind `json:"kind,omitempty"`
 	// Present and TRUE when this account has been deactivated, and ABSENT otherwise —
 	// never `false`. Emitted only when true, so every client and every conformance vector
 	// written before this field existed is untouched: a server with nothing to say says
@@ -887,10 +938,11 @@ func (v *User) UnmarshalJSON(b []byte) error {
 // from rather than the outermost type, and the decode side (CANT-177).
 func (v *User) decode(b []byte, p string, side decodeSide) error {
 	var s struct {
-		ID          *Uuid   `json:"id"`
-		Name        *string `json:"name"`
-		Initials    *string `json:"initials"`
-		Deactivated *bool   `json:"deactivated"`
+		ID          *Uuid     `json:"id"`
+		Name        *string   `json:"name"`
+		Initials    *string   `json:"initials"`
+		Kind        *UserKind `json:"kind"`
+		Deactivated *bool     `json:"deactivated"`
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return decodeErr(p, err)
@@ -907,6 +959,9 @@ func (v *User) decode(b []byte, p string, side decodeSide) error {
 	if s.Initials != nil {
 		out.Initials = s.Initials
 	}
+	if s.Kind != nil {
+		out.Kind = s.Kind
+	}
 	if s.Deactivated != nil {
 		out.Deactivated = s.Deactivated
 	}
@@ -922,6 +977,13 @@ func (v *User) decode(b []byte, p string, side decodeSide) error {
 		}
 		if utf8.RuneCountInString(*out.Initials) > 2 {
 			return badf(p+".initials", "initials must be at most 2 characters, got %d", utf8.RuneCountInString(*out.Initials))
+		}
+	}
+	if out.Kind != nil {
+		if side == sideClient {
+			*out.Kind = clientUserKind(*out.Kind)
+		} else if err := checkUserKind(*out.Kind, p+".kind"); err != nil {
+			return err
 		}
 	}
 	*v = out

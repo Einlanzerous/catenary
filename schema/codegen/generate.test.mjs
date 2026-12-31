@@ -59,7 +59,7 @@ test('today\'s schema classifies exactly as the CANT-74 plan says', () => {
   // Every unreferenced $defs entry is a root, and every root is unreferenced.
   assert.deepEqual([...c.unreferenced].sort(), [...c.serverRoots, ...c.clientRoots].sort())
   assert.deepEqual([...c.clientOpen].sort(),
-    ['ConversationKind', 'DeliveryState', 'DeviceKind', 'ErrorCode', 'ReplyRefKind', 'ResyncReason', 'TranscriptState'])
+    ['ConversationKind', 'DeliveryState', 'DeviceKind', 'ErrorCode', 'ReplyRefKind', 'ResyncReason', 'TranscriptState', 'UserKind'])
   assert.deepEqual(c.closedEverywhere, ['TypingState'])
   // Seven non-enum types are reachable from both sides today. That is normal,
   // stays legal, and neither rule touches them.
@@ -235,7 +235,8 @@ test('Go enum blocks and inline oneOf guards are byte-identical to origin/main, 
   // Go emitter produces for an enum fails here until a person names it.
   // CANT-393: `DeviceKind` is a new client-open enum on the server-emitted
   // `Device`; once this is on main it is on both sides and falls through.
-  const ALLOWED_ADDED = new Set(['ResyncReason', 'DeviceKind'])
+  // CANT-76: `UserKind` is a new client-open enum on the server-emitted `User`.
+  const ALLOWED_ADDED = new Set(['ResyncReason', 'DeviceKind', 'UserKind'])
   // CANT-255: `ConversationKind` gains `self`. Its block is compared with main's
   // block plus exactly the three insertions that value makes; every other block
   // is byte-identical. Once this is on main the block matches main's and the

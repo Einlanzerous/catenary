@@ -125,6 +125,12 @@ type UserRow struct {
 	// the wire field is ABSENT rather than false — wireview.User is where that
 	// distinction is made, because it is the wire's rule and not the store's.
 	Deactivated bool
+
+	// Bot is `users.kind = 'bot'` (CANT-76). A bool for the same reason
+	// Deactivated is: the wire says `bot` or says nothing, and wireview.User is
+	// where that is decided. users.kind is CHECKed to person or bot, so there is
+	// no third value to lose here; a future kind widens this to a string.
+	Bot bool
 }
 
 // DefaultSyncLimit is the page size when the caller names none.
@@ -459,7 +465,7 @@ func (s *Store) loadUsers(ctx context.Context, tx pgx.Tx, viewer uuid.UUID, afte
 	}
 	// No early return: a renamed user can be the only thing on the page.
 	rows, err := tx.Query(ctx, `
-		SELECT id, display_name, deactivated_at IS NOT NULL
+		SELECT id, display_name, deactivated_at IS NOT NULL, kind = 'bot'
 		  FROM users u
 		 WHERE u.id = ANY($1)
 		    OR (u.metadata_log_seq > $2 AND u.metadata_log_seq <= $3
@@ -475,7 +481,7 @@ func (s *Store) loadUsers(ctx context.Context, tx pgx.Tx, viewer uuid.UUID, afte
 	}
 	page.Users, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (UserRow, error) {
 		var u UserRow
-		err := r.Scan(&u.ID, &u.DisplayName, &u.Deactivated)
+		err := r.Scan(&u.ID, &u.DisplayName, &u.Deactivated, &u.Bot)
 		return u, err
 	})
 	if err != nil {
@@ -612,7 +618,7 @@ func (s *Store) conversationRowsForMembers(ctx context.Context, tx pgx.Tx, id uu
 // does not sort is still deterministic.
 func (s *Store) memberUsers(ctx context.Context, tx pgx.Tx, conv uuid.UUID) ([]UserRow, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT u.id, u.display_name, u.deactivated_at IS NOT NULL
+		SELECT u.id, u.display_name, u.deactivated_at IS NOT NULL, u.kind = 'bot'
 		  FROM users u
 		  JOIN conversation_members cm ON cm.user_id = u.id
 		 WHERE cm.conversation_id = $1
@@ -622,7 +628,7 @@ func (s *Store) memberUsers(ctx context.Context, tx pgx.Tx, conv uuid.UUID) ([]U
 	}
 	users, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (UserRow, error) {
 		var u UserRow
-		err := r.Scan(&u.ID, &u.DisplayName, &u.Deactivated)
+		err := r.Scan(&u.ID, &u.DisplayName, &u.Deactivated, &u.Bot)
 		return u, err
 	})
 	if err != nil {

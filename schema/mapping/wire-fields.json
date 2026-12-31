@@ -17,6 +17,10 @@
       "kind": "derived",
       "note": "Computed from display_name at serve time. Storing it would be a second source of truth that goes stale on a rename."
     },
+    "User.kind": {
+      "kind": "derived",
+      "note": "users.kind, EMITTED ONLY WHEN IT IS `bot` by wireview.User, so a person's record carries no field at all and absent means `person`. DERIVED rather than a column mapping for the same reason User.deactivated is: the column's default is the value, and saying it on every record would change the bytes of every User ever served. CANT-76."
+    },
     "User.deactivated": {
       "kind": "derived",
       "note": "users.deactivated_at IS NOT NULL, tested at serve time. DERIVED rather than a column mapping, because the column is a timestamptz and the wire carries only whether it is set: the MOMENT of a deprovision is an operator's question, and a timestamp here would answer it for every member of every room the person is in. Emitted only when true, by wireview.User, so an active account carries no field at all. CANT-135 ruling 2."

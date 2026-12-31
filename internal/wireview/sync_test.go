@@ -526,3 +526,23 @@ func TestReadStateComesOffThePagesOwnConversationRow(t *testing.T) {
 		t.Errorf("with no conversation row, state = %q, want delivered", got.Messages[0].State)
 	}
 }
+
+// CANT-76: `kind` is `bot` or ABSENT, never `person`. A person's record must be
+// byte-identical to what it was before the field existed.
+func TestUserEmitsKindOnlyForABot(t *testing.T) {
+	id := uuid.MustParse("3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c")
+	person, err := json.Marshal(User(store.UserRow{ID: id, DisplayName: "Ines Varga"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(person), "kind") {
+		t.Errorf("a person's User carries a kind: %s", person)
+	}
+	bot, err := json.Marshal(User(store.UserRow{ID: id, DisplayName: "Alerts", Bot: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bot), `"kind":"bot"`) {
+		t.Errorf("a bot's User does not say so: %s", bot)
+	}
+}

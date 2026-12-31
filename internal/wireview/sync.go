@@ -310,6 +310,14 @@ func User(u store.UserRow) wire.User {
 		t := true
 		out.Deactivated = &t
 	}
+
+	// `bot` OR ABSENT, NEVER `person` (CANT-76, and `UserKind`'s own schema
+	// description): absent already means person, and saying it would change the
+	// bytes of every User a person has ever been served as.
+	if u.Bot {
+		k := wire.UserKindBot
+		out.Kind = &k
+	}
 	return out
 }
 

@@ -220,6 +220,42 @@ enum ConversationKind {
   }
 }
 
+/// What kind of account an author is: `person`, or `bot`, a service account that posts
+/// through a bot token and reads by polling `/sync` (CANT-73). A bot is an author like
+/// any other (`Message.author_id` names a User), so the kind is a label on the account
+/// and changes nothing about how a message is stored or delivered. ABSENT MEANS
+/// `person`, and the server emits `kind` ONLY for a bot, so every `User` a person has
+/// ever been served as is byte-identical. THIS ENUM IS CLIENT-OPEN
+/// (`x-catenary-client-open: true`, computed by the generator because it is reachable
+/// from `SyncResponse`): a client that does not know a value decodes it to the
+/// `unknown` sentinel and renders it as `person`, because absent already means `person`
+/// and an unknown kind claims nothing more. `x-wire-version` stays 1 (CANT-74). A
+/// client may use `bot` to label the author and to draw no typing indicator and no read
+/// affordance for it; the wire itself carries no such rule.
+/// CLIENT-OPEN (CANT-74): reachable from server root SyncResponse via SyncResponse >
+/// User > UserKind. A value this schema version does not know decodes to the sentinel
+/// `unknown` and is reported once; the server refuses it. Every switch over this type
+/// needs an arm for `unknown`.
+enum UserKind {
+  person("person"),
+  bot("bot"),
+  /// The sentinel: a value this schema version does not define. Never authored by a client.
+  unknown("unknown"),
+  ;
+
+  const UserKind(this.wire);
+  /// The exact string this value has on the wire. Never derive it from the
+  /// Dart identifier — the two differ wherever the wire uses snake_case.
+  final String wire;
+
+  static UserKind fromWire(Object? v, String p) {
+    final s = _str(v, p);
+    for (final e in UserKind.values) { if (e != UserKind.unknown && e.wire == s) return e; }
+    _warnUnknown("UserKind", s);
+    return UserKind.unknown;
+  }
+}
+
 /// The server-authoritative half of the message lifecycle from IDEA-23, and the ONLY
 /// states that ever cross the wire.
 ///
@@ -605,6 +641,7 @@ final class User {
     required this.id,
     required this.name,
     this.initials,
+    this.kind,
     this.deactivated,
   });
 
@@ -618,6 +655,8 @@ final class User {
   /// about how to abbreviate a name — deriving this client-side is a two-implementation
   /// problem for zero benefit.
   final String? initials;
+
+  final UserKind? kind;
 
   /// Present and TRUE when this account has been deactivated, and ABSENT otherwise —
   /// never `false`. Emitted only when true, so every client and every conformance vector
@@ -649,6 +688,7 @@ final class User {
       id: o["id"] == null ? _bad('${p}.id', 'required field is missing') : _asUuid(o["id"], '${p}.id'),
       name: o["name"] == null ? _bad('${p}.name', 'required field is missing') : ((Object? v, String p) { final x = _str(v, p); if (x.runes.length < 1) _bad(p, 'name must be at least 1 characters, got ${x.runes.length}'); return x; })(o["name"], '${p}.name'),
       initials: o["initials"] == null ? null : ((Object? v, String p) { final x = _str(v, p); if (x.runes.length < 1) _bad(p, 'initials must be at least 1 characters, got ${x.runes.length}'); if (x.runes.length > 2) _bad(p, 'initials must be at most 2 characters, got ${x.runes.length}'); return x; })(o["initials"], '${p}.initials'),
+      kind: o["kind"] == null ? null : UserKind.fromWire(o["kind"], '${p}.kind'),
       deactivated: o["deactivated"] == null ? null : _bool(o["deactivated"], '${p}.deactivated'),
     );
   }
@@ -657,6 +697,7 @@ final class User {
     "id": id,
     "name": name,
     "initials": initials == null ? null : initials!,
+    "kind": kind == null ? null : kind!.wire,
     "deactivated": deactivated == null ? null : deactivated!,
   });
 }
