@@ -10,7 +10,13 @@ import { isSilent, jumpTo, messageById, NO_SPEECH_LABEL, REPLY_NO_TRANSCRIPT_LAB
  * identical 17px lines, so the thread's rhythm survives. No nesting: a reply
  * to a reply quotes only its immediate parent.
  */
-const props = defineProps<{ reply: ReplyRef; armed?: boolean }>()
+const props = defineProps<{
+  reply: ReplyRef
+  armed?: boolean
+  /** The message that holds this stub: its time is what BACK TO names after the
+   *  jump (canvas section 05), not the time of the last message. */
+  holder?: { at: string }
+}>()
 
 const author = computed(() => user(props.reply.authorId))
 
@@ -63,7 +69,7 @@ const preview = computed(() => {
     :is="armed ? 'div' : 'button'"
     class="stub"
     :class="{ armed, link: reply.kind === 'link' }"
-    @click="!armed && jumpTo(reply.messageId)"
+    @click="!armed && jumpTo(reply.messageId, undefined, holder)"
   >
     <span class="rule" />
     <span class="line">

@@ -35,6 +35,7 @@ import { createEnsureSelf } from '@/ensure-self'
 import { createUploader } from '@/upload'
 import { countWords } from '@/lib/format'
 import { ReadMarks, unreadMessages, type NewRule } from '@/readmark'
+import { keepPoint, lifetime, type Place, type Proposal, type ReturnPoint } from '@/returnpoint'
 import { ONE_IMAGE_MESSAGE, dragCarriesFiles, precheckImage } from '@/attach'
 import {
   PREVIEW_GRACE_MS,
@@ -209,6 +210,15 @@ const state = reactive({
   /** A jump the thread has yet to scroll to (CANT-481). The thread takes it
    *  once; `arrivedAt` is the wash, which lasts longer. */
   landing: null as string | null,
+  /** CANT-483: the way back after a jump. Held apart from the wash, which is
+   *  four seconds; this lasts until `lifetime` ends it. */
+  returnPoint: null as ReturnPoint | null,
+  /** The message that draws its head even mid-group, so the control has a
+   *  place above 900px. Stays after the point is gone, until the thread next
+   *  mounts or a later jump moves the pane. */
+  headRow: null as string | null,
+  /** What the jump in flight proposes to come back to; `landed` settles it. */
+  proposal: null as Proposal | null,
 })
 
 /* ── derived ───────────────────────────────────────────────────────────── */
@@ -428,6 +438,13 @@ export const threadRule = computed<NewRule | null>(() => {
   return rule && { ...rule }
 })
 
+/** CANT-483, ruling 4: the first message of the open conversation the badge
+ *  would count, which a thread opened by a jump starts its "reached" just
+ *  before. Undefined when nothing from others is unread. */
+export function firstUnreadBelow(conversationId: string): number | undefined {
+  return readMarks.firstUnreadSeq(conversationId)
+}
+
 export const user = (id: string) => state.users[id]
 
 export const isMine = (m: RenderedMessage) => m.authorId === state.me
@@ -509,8 +526,27 @@ function writeOpenHash(id: string) {
   history.replaceState(history.state, '', location.pathname + location.search + next)
 }
 
+/** What `Thread.vue` offers while it is mounted: where the reader is, and a
+ *  way to put them back. The store holds the rules, the pane holds the pixels. */
+export interface ThreadPane {
+  place(): Place | null
+  restore(place: Place): void
+}
+
+let pane: ThreadPane | null = null
+/** The place the thread had when it unmounted for search or the account view,
+ *  which is where the reader still is when a hit in this conversation is chosen. */
+let leftPlace: { conversationId: string; place: Place | null } | null = null
+
 /** Every write to `activeId` goes through here, so the URL cannot disagree. */
 function setActive(id: string) {
+  if (id !== state.activeId) {
+    // Another conversation chosen ends the way back (CANT-483).
+    state.returnPoint = lifetime(state.returnPoint, 'conversation-chosen')
+    state.headRow = null
+    state.proposal = null
+    leftPlace = null
+  }
   state.activeId = id
   // A visit lasts until another conversation is chosen.
   if (id) readMarks.open(id)
@@ -1322,26 +1358,65 @@ export function closeAccount() {
   state.view = 'thread'
 }
 
-/** Where "BACK TO" goes from a message just jumped to: the last message of its
- *  conversation. Null when that is the message itself. */
-export function returnTargetFor(messageId: string) {
-  const from = messageById(messageId)
-  if (!from) return null
-  const last = state.messages
-    .filter((m) => m.conversationId === from.conversationId)
-    .sort((a, b) => a.seq - b.seq)
-    .at(-1)
-  return last && last.id !== messageId ? last : null
-}
-
 let washTimer: ReturnType<typeof setTimeout> | undefined
 
-/** Jump to a message from search or a reply stub, and play the arrival wash. */
-export function jumpTo(messageId: string, seekMs?: number) {
+export function setThreadPane(next: ThreadPane | null) {
+  pane = next
+}
+
+export function leaveThread(conversationId: string, place: Place | null) {
+  leftPlace = { conversationId, place }
+}
+
+/** The thread mounts afresh: a head drawn for a point that is gone goes. */
+export function threadMounted() {
+  if (!state.returnPoint) state.headRow = null
+}
+
+/** The pane has scrolled to a jump (or found it did not need to). `moved` is
+ *  whether the reading place changed; a jump that did not lost no place. */
+export function landed(moved: boolean) {
+  const proposal = state.proposal
+  state.proposal = null
+  state.returnPoint = keepPoint(state.returnPoint, proposal, moved)
+  if (moved) state.headRow = state.returnPoint?.target ?? null
+}
+
+/** The control is pressed: put the reader back, and it is done. Not a jump:
+ *  no wash, and no new return point. */
+export function pressReturn() {
+  const point = state.returnPoint
+  if (!point) return
+  pane?.restore(point.place)
+  state.returnPoint = lifetime(point, 'pressed')
+}
+
+/** The reader's own scroll reached the bottom. */
+export function readerReachedBottom() {
+  if (state.returnPoint) state.returnPoint = lifetime(state.returnPoint, 'reader-bottom')
+}
+
+/** Jump to a message from search or a reply stub, and play the arrival wash.
+ *  `from` is the message holding the stub that was tapped: the label's time
+ *  (CANT-479, ruling 3). A search hit has none, and names the last message that
+ *  was on screen. */
+export function jumpTo(messageId: string, seekMs?: number, from?: { at: string }) {
   const m = messageById(messageId)
   if (!m) return
   restoreId = ''
+  // Read before anything moves. A hit in another conversation has no reading
+  // place in this one, so it offers no way back (ruling 2).
+  const same = m.conversationId === state.activeId
+  const place = !same
+    ? null
+    : pane
+      ? pane.place()
+      : leftPlace?.conversationId === state.activeId
+        ? leftPlace.place
+        : null
+  const at = from?.at ?? (place ? messageById(place.messageId)?.at : undefined)
   setActive(m.conversationId)
+  state.proposal = place && at ? { conversationId: m.conversationId, target: messageId, place, at } : null
   state.view = 'thread'
   state.arrivedAt = messageId
   state.landing = messageId

@@ -4,7 +4,7 @@ import { isOutboxMessage, type ImageAttachment, type RenderedMessage } from '@/c
 import type { LinkAttachment } from '@/wire/generated'
 import { clock } from '@/lib/format'
 import { detectLink } from '@/linkpreview'
-import { discard, isMine, jumpTo, replyTo, retry, returnTargetFor, state, user, voiceOf } from '@/store'
+import { discard, isMine, pressReturn, replyTo, retry, state, user, voiceOf } from '@/store'
 import Avatar from './Avatar.vue'
 import ImageAttachmentView from './ImageAttachment.vue'
 import LinkCard from './LinkCard.vue'
@@ -16,8 +16,8 @@ const props = defineProps<{
   message: RenderedMessage
   previous?: RenderedMessage
   memberCount: number
-  /** BACK TO is drawn above the composer just now, beside the new-message
-   *  pill (CANT-474, NEW-02), so the head does not draw it a second time. */
+  /** BACK TO is drawn above the composer just now (900px and below, or beside
+   *  the new-message pill: CANT-474 NEW-02), so the head does not draw it. */
   returnFloats?: boolean
 }>()
 
@@ -63,10 +63,16 @@ const failed = computed(() => props.message.state === 'failed')
 const pending = computed(() => isOutboxMessage(props.message))
 const arrived = computed(() => state.arrivedAt === props.message.id)
 
-/** Jumping backward in a long thread should never cost you your place. */
+/** Jumping backward in a long thread should never cost you your place. The
+ *  control lasts as long as the point does, not as long as the wash (CANT-483). */
 const returnTo = computed(() =>
-  arrived.value && !props.returnFloats ? returnTargetFor(props.message.id) : null,
+  state.returnPoint?.target === props.message.id && !props.returnFloats ? state.returnPoint : null,
 )
+
+/** A jump to a later message of a group still draws that message's head above
+ *  900px, which is where the control sits. The head stays after the control
+ *  goes, so nothing in the pane moves when it does. */
+const headDrawn = computed(() => startsGroup.value || state.headRow === props.message.id)
 </script>
 
 <template>
@@ -89,7 +95,7 @@ const returnTo = computed(() =>
     </div>
 
     <div class="body">
-      <div v-if="startsGroup" class="head">
+      <div v-if="headDrawn" class="head" :class="{ added: !startsGroup }">
         <Avatar :user-id="message.authorId" :size="20" />
         <span class="name" :class="{ deactivated: authorDeactivated }">{{
           mine ? 'You' : author?.name
@@ -100,13 +106,13 @@ const returnTo = computed(() =>
         <!-- Narrow only: the gutter collapses and the stamp comes inline,
              still tabular. -->
         <span class="inline-time meta tnum">{{ clock(message.at) }}</span>
-        <button v-if="returnTo" class="back" @click="jumpTo(returnTo.id)">
+        <button v-if="returnTo" class="back" @click="pressReturn()">
           ↓ BACK TO {{ clock(returnTo.at) }}
         </button>
         <button v-if="!pending" class="reply-action" @click="replyTo(message.id)">REPLY</button>
       </div>
 
-      <ReplyStub v-if="message.replyTo" :reply="message.replyTo" />
+      <ReplyStub v-if="message.replyTo" :reply="message.replyTo" :holder="message" />
 
       <p v-if="message.text" class="text measure">
         <template v-if="textParts"
@@ -348,6 +354,11 @@ const returnTo = computed(() =>
   }
   .inline-time {
     display: inline;
+  }
+  /* The added head is for the control that sits in it above 900px; below, the
+   * control floats above the composer and the row stays as it was. */
+  .head.added {
+    display: none;
   }
   .status {
     padding-top: 2px;

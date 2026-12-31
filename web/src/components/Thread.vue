@@ -3,19 +3,25 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isOutboxMessage, type RenderedMessage } from '@/client-types'
 import { clock, dayLabel, sameDay } from '@/lib/format'
 import { followsArrival, notReached } from '@/readmark'
+import { keyScrolls, readerArrived, readingPlace, samePlace, scrollDelta, type Place } from '@/returnpoint'
 import {
   activeConversation,
   activeLog,
   activeTail,
   conversationTitle,
+  firstUnreadBelow,
   isSelf,
-  jumpTo,
+  landed,
+  leaveThread,
   otherMember,
   persistNotice,
+  pressReturn,
+  readerReachedBottom,
   reportVisible,
-  returnTargetFor,
   setThreadFront,
+  setThreadPane,
   setThreadShown,
+  threadMounted,
   state,
   threadDragEnter,
   threadDragLeave,
@@ -124,13 +130,19 @@ function countBelow() {
   below.value = unreached.length ? { count: unreached.length, first: unreached[0].seq } : null
 }
 
-/** NEW-02: after a jump, BACK TO joins the pill's row and gives up its fill.
- *  With nothing new it stays where it was, in the arrived message's head. */
-const floatingReturn = computed(() => {
-  const id = state.arrivedAt
-  if (!below.value || !id || !activeLog.value.some((m) => m.id === id)) return null
-  return returnTargetFor(id)
-})
+/** At 900px and below the control floats above the composer (M14) and the
+ *  head draws nothing for it, as the stylesheet's breakpoint does. */
+const narrowQuery = typeof window !== 'undefined' ? window.matchMedia?.('(max-width: 900px)') : undefined
+const narrow = ref(narrowQuery?.matches ?? false)
+const onNarrow = (e: MediaQueryListEvent) => (narrow.value = e.matches)
+
+/** CANT-483: the way back after a jump, held by the store apart from the wash. */
+const returnPoint = computed(() => state.returnPoint)
+
+/** M14 alone on a narrow pane; NEW-02 and M-NEW-02 beside the new-message pill,
+ *  where only that pill is filled. Otherwise the jumped message's head has it. */
+const returnFloats = computed(() => narrow.value || !!below.value)
+const floatingReturn = computed(() => (returnFloats.value ? returnPoint.value : null))
 
 /** To the first message not yet reached, at the top of the pane, with no
  *  motion. Focus moves to the thread, since the button may now be gone; the
@@ -139,16 +151,144 @@ function goToFirstNew() {
   const el = scroller.value
   const row = el?.querySelector<HTMLElement>(`[data-seq="${below.value?.first}"]`)
   if (!el || !row) return
+  threadScrolls()
   el.focus({ preventScroll: true })
   el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top
 }
 
 function toBottom() {
   const el = scroller.value
-  if (el) el.scrollTop = el.scrollHeight
+  if (!el) return
+  threadScrolls()
+  el.scrollTop = el.scrollHeight
 }
 
 const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= 4
+
+/* ── where the reader is, and whose scroll it is (CANT-483) ────────────── */
+
+/** The reading place the pane would have at `scrollTop`: the bottom-most server
+ *  message intersecting it, and where its bottom edge sits from the pane's. */
+function placeAt(el: HTMLElement, scrollTop: number): Place | null {
+  const box = el.getBoundingClientRect()
+  const shift = el.scrollTop - scrollTop
+  const rows = [...el.querySelectorAll<HTMLElement>('[data-seq]')].map((row) => {
+    const r = row.getBoundingClientRect()
+    return { id: row.dataset.message!, top: r.top + shift, bottom: r.bottom + shift }
+  })
+  return readingPlace(rows, box.top, box.bottom)
+}
+
+function currentPlace(): Place | null {
+  const el = scroller.value
+  return el && el.clientHeight > 0 ? placeAt(el, el.scrollTop) : null
+}
+
+/** The press: that message back at that offset, with no motion, and keyboard
+ *  focus on the thread since the button is about to be gone. The thread then
+ *  takes "at the bottom" from where it landed. */
+function restore(place: Place) {
+  const el = scroller.value
+  const row = el?.querySelector<HTMLElement>(`[data-message="${place.messageId}"]`)
+  if (!el || !row) return
+  threadScrolls()
+  el.focus({ preventScroll: true })
+  el.scrollTop += scrollDelta(row.getBoundingClientRect().bottom, el.getBoundingClientRect().bottom, place.offset)
+  atBottom = isAtBottom(el)
+  measureSoon()
+}
+
+/** A scroll is the reader's when a wheel, touch, scrolling key or a press on
+ *  the scrollbar started it, the momentum after it included. Every other scroll
+ *  (a landing, following an arrival, your own send, a `↓ N NEW` press, the
+ *  observer holding the bottom) is the thread's, and takes ownership back. */
+let reader = false
+let touching = false
+let dragging = false
+let readerTimer: ReturnType<typeof setTimeout> | undefined
+let lastTouchY = 0
+
+function threadScrolls() {
+  reader = false
+  clearTimeout(readerTimer)
+}
+
+/** Without a touch or a drag in progress, ownership ends when the scroll does
+ *  (`scrollend`), or after a pause if that never comes. */
+function settleReader(ms: number) {
+  clearTimeout(readerTimer)
+  if (!touching && !dragging) readerTimer = setTimeout(() => (reader = false), ms)
+}
+
+/** A downward input fires no scroll once the pane is at the bottom, so it is
+ *  taken as reaching it: the narrow pill can still be dismissed. */
+function readerInput(towardBottom: boolean) {
+  reader = true
+  settleReader(700)
+  const el = scroller.value
+  if (towardBottom && el && isAtBottom(el)) readerReachedBottom()
+}
+
+function onWheel(e: WheelEvent) {
+  readerInput(e.deltaY > 0)
+}
+
+/** A key scrolls the pane wherever focus is inside it, except where the key
+ *  means something else: a field, a slider, or Space on a button or link. */
+function onKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  const way = keyScrolls(e.key, e.shiftKey)
+  const target = e.target instanceof Element ? e.target : null
+  if (!way || !target || target.closest('input, textarea, select, [contenteditable], [role="slider"]')) return
+  if (e.key === ' ' && target.closest('button, a')) return
+  readerInput(way === 'down')
+}
+
+function onTouchStart(e: TouchEvent) {
+  touching = true
+  reader = true
+  clearTimeout(readerTimer)
+  lastTouchY = e.touches[0]?.clientY ?? 0
+}
+
+function onTouchMove(e: TouchEvent) {
+  const y = e.touches[0]?.clientY ?? lastTouchY
+  // A finger moving up carries the content down.
+  const towardBottom = y < lastTouchY
+  lastTouchY = y
+  const el = scroller.value
+  if (towardBottom && el && isAtBottom(el)) readerReachedBottom()
+}
+
+/** The finger is up but the fling is not: ownership lasts until it stops. */
+function onTouchEnd() {
+  touching = false
+  settleReader(3000)
+}
+
+/** A press on the scrollbar: the scroller itself is the target (rows cover the
+ *  rest of its width), within the classic scrollbar's gutter to the right of
+ *  `clientWidth` or, for an overlay one that takes none, its last 16px. */
+function onPointerDown(e: PointerEvent) {
+  const el = scroller.value
+  if (!el || e.target !== el || e.button !== 0) return
+  const box = el.getBoundingClientRect()
+  if (e.clientX < Math.min(box.left + el.clientWidth, box.right - 16)) return
+  dragging = true
+  reader = true
+  clearTimeout(readerTimer)
+  window.addEventListener('pointerup', onPointerUp, { once: true })
+  window.addEventListener('pointercancel', onPointerUp, { once: true })
+}
+
+function onPointerUp() {
+  dragging = false
+  settleReader(700)
+}
+
+function onScrollEnd() {
+  if (!touching && !dragging) threadScrolls()
+}
 
 /* ── arriving at a message (CANT-481) ──────────────────────────────────── */
 
@@ -161,12 +301,29 @@ function land(behavior: 'instant' | 'smooth'): boolean {
   const row = state.landing ? el?.querySelector<HTMLElement>(`[data-message="${state.landing}"]`) : null
   if (!el || !row) return false
   state.landing = null
-  const box = el.getBoundingClientRect()
-  const at = row.getBoundingClientRect()
-  el.scrollTo({ top: el.scrollTop + at.top - box.top - Math.max(0, (box.height - at.height) / 2), behavior })
-  // Said here rather than left to the scroll event: the resize observer can
-  // run first, and would take the pane back to the bottom.
-  if (behavior === 'instant') atBottom = isAtBottom(el)
+  const goal = () => {
+    const box = el.getBoundingClientRect()
+    const at = row.getBoundingClientRect()
+    return el.scrollTop + at.top - box.top - Math.max(0, (box.height - at.height) / 2)
+  }
+  // Whether the pane moves is decided from where it will land, clamped, not
+  // from the pane right after `scrollTo` returns: a smooth landing has not
+  // moved yet. A jump that moves nothing lost no place and shows no control.
+  const target = Math.min(Math.max(goal(), 0), el.scrollHeight - el.clientHeight)
+  const proposal = state.proposal
+  const place = proposal ? placeAt(el, target) : null
+  const headBefore = state.headRow
+  landed(!proposal || !place || !samePlace(place, proposal.place))
+  const go = () => {
+    threadScrolls()
+    el.scrollTo({ top: goal(), behavior })
+    // Said here rather than left to the scroll event: the resize observer can
+    // run first, and would take the pane back to the bottom.
+    if (behavior === 'instant') atBottom = isAtBottom(el)
+  }
+  // A head drawn for the control moves the row: scroll once it is there.
+  if (state.headRow !== headBefore) void nextTick().then(go)
+  else go()
   return true
 }
 
@@ -182,8 +339,11 @@ watch(
     drawn = new Set(messages.map((m) => m.clientId ?? m.id))
     // A thread opens at the bottom, unless a jump is what opened it.
     if (opened) {
-      // So everything held by then has been passed, wherever a jump goes next.
-      reached = activeLog.value.at(-1)?.seq ?? 0
+      // Everything held by then has been passed, except the unread messages
+      // the badge counts when a jump opened it above them (CANT-479, ruling 4):
+      // those are below the screen, and the pill counts them. Read ones never are.
+      const unread = state.landing ? firstUnreadBelow(id) : undefined
+      reached = unread !== undefined ? unread - 1 : (activeLog.value.at(-1)?.seq ?? 0)
       below.value = null
     }
     if (!opened && (arrived.length === 0 || !followsArrival(atBottom, arrived, state.me))) return
@@ -227,9 +387,17 @@ function measureSoon() {
   if (!frame) frame = requestAnimationFrame(measure)
 }
 
+let lastTop = 0
+
 function onScroll() {
   const el = scroller.value
-  if (el && el.clientHeight > 0) atBottom = isAtBottom(el)
+  if (el && el.clientHeight > 0) {
+    atBottom = isAtBottom(el)
+    // Only the reader's own scroll ends the way back (CANT-483), and only a
+    // downward one: leaving the bottom is not reaching it.
+    if (readerArrived(reader, atBottom, lastTop, el.scrollTop)) readerReachedBottom()
+    lastTop = el.scrollTop
+  }
   measureSoon()
 }
 
@@ -262,11 +430,22 @@ onMounted(() => {
   window.addEventListener('focus', onFront)
   window.addEventListener('pageshow', onFront)
   window.addEventListener('blur', onBlur)
+  narrowQuery?.addEventListener('change', onNarrow)
+  setThreadPane({ place: currentPlace, restore })
+  threadMounted()
   if (!land('instant')) toBottom()
   onFront()
 })
 
 onBeforeUnmount(() => {
+  // Search and the account view unmount the thread; the reader is still where
+  // they were when a hit in this conversation is chosen.
+  leaveThread(state.activeId, currentPlace())
+  setThreadPane(null)
+  narrowQuery?.removeEventListener('change', onNarrow)
+  window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerUp)
+  clearTimeout(readerTimer)
   cancelAnimationFrame(frame)
   resized?.disconnect()
   changed?.disconnect()
@@ -328,7 +507,20 @@ watch(
     <ConnectionBanner />
 
     <div class="stream-box">
-    <div ref="scroller" class="stream scroll" tabindex="0" @scroll.passive="onScroll">
+    <div
+      ref="scroller"
+      class="stream scroll"
+      tabindex="0"
+      @scroll.passive="onScroll"
+      @scrollend="onScrollEnd"
+      @wheel.passive="onWheel"
+      @keydown="onKeydown"
+      @touchstart.passive="onTouchStart"
+      @touchmove.passive="onTouchMove"
+      @touchend.passive="onTouchEnd"
+      @touchcancel.passive="onTouchEnd"
+      @pointerdown="onPointerDown"
+    >
       <template v-for="row in rows" :key="row.key">
         <div v-if="row.kind === 'date'" class="rule">
           <span class="rule-label">{{ row.label }}</span>
@@ -347,7 +539,7 @@ watch(
           :message="row.message"
           :previous="row.previous"
           :member-count="conversation.memberCount"
-          :return-floats="!!floatingReturn"
+          :return-floats="returnFloats"
         />
       </template>
 
@@ -375,16 +567,18 @@ watch(
            shown only while something from somebody else is below the screen.
            It appears and leaves in place: no transition and no motion. Only
            the new-message pill is filled. -->
-      <div v-if="below" class="pills">
+      <div v-if="below || floatingReturn" class="pills">
         <button
           v-if="floatingReturn"
           type="button"
           class="pill return-pill"
-          @click="jumpTo(floatingReturn.id)"
+          :class="{ alone: !below }"
+          @click="pressReturn()"
         >
           ↓ BACK TO {{ clock(floatingReturn.at) }}
         </button>
         <button
+          v-if="below"
           type="button"
           class="pill new-pill"
           :aria-label="`${below.count} new ${below.count === 1 ? 'message' : 'messages'} below, go to the first`"
@@ -528,6 +722,14 @@ watch(
   color: var(--accent-wire);
   background: var(--surface-rail);
   border: 1px solid var(--line-edge);
+}
+/* M14: alone, it is the pill M14 draws, filled; beside ↓ N NEW only that is. */
+.return-pill.alone {
+  padding: 7px 14px;
+  font-weight: 500;
+  color: var(--on-accent);
+  background: var(--accent-wire);
+  border-color: var(--accent-wire);
 }
 
 /* ATT-05: inset 12px 24px, 1px text.meta outline. The fill is local to this
