@@ -211,9 +211,9 @@ func openAt(t *testing.T, ctx context.Context, base string, enrolled wire.Enroll
 	t.Cleanup(func() { _ = conn.CloseNow() })
 	s := &session{t: t, ctx: ctx, conn: conn, user: user}
 	s.send(wire.ClientHello{WireVersion: wire.WireVersion, DeviceID: enrolled.DeviceID})
-	if _, ok := s.next().(wire.ServerReady); !ok {
-		t.Fatal("no ready")
-	}
+	rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
+	defer rcancel()
+	wsReady(rctx, t, conn)
 	return s
 }
 
