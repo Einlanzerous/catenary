@@ -227,6 +227,26 @@ a.card:active .out {
   color: var(--text-secondary);
 }
 
+/* CANT-389, canvas 10 (the card is the same in all three WIDE frames): above
+ * 900px a card with an image (`:has(> .frame)`) is horizontal, a 168px thumb
+ * on the left and the words on the right, at least 112px tall and at most
+ * 560px wide. The words keep their two-line clamps. A text-only card has no
+ * thumb to lay out. Below 900px the stacked card is unchanged. */
+@media (min-width: 901px) {
+  .card:has(> .frame) {
+    display: grid;
+    grid-template-columns: 168px minmax(0, 1fr);
+    min-height: 112px;
+    max-width: 560px;
+  }
+  .card:has(> .frame) .frame {
+    /* Over the stored ratio the stacked card sets inline (CANT-330). */
+    aspect-ratio: auto !important;
+    border-bottom: 0;
+    border-right: 1px solid var(--line-hair);
+  }
+}
+
 @media (max-width: 900px) {
   .frame {
     max-height: 240px;
