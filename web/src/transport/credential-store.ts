@@ -18,7 +18,7 @@
  */
 
 import type { EnrollResponse, Uuid } from '@/wire/generated'
-import { CREDENTIAL_STORE, openCatenaryDb, type OpenCatenaryDbOptions } from './db'
+import { CatenaryConnection, CREDENTIAL_STORE, type OpenCatenaryDbOptions } from './db'
 import type { Lock } from './seams'
 
 /** One refresh this device sent and has not seen answered: the token it
@@ -99,19 +99,20 @@ export class MemoryCredentialStore implements CredentialStore {
  * so a rotated pair is on disk before anything presents it.
  */
 export class IdbCredentialStore implements CredentialStore {
-  private constructor(private readonly db: IDBDatabase) {}
+  private constructor(private readonly conn: CatenaryConnection) {}
 
   static async open(opts: OpenCatenaryDbOptions = {}): Promise<IdbCredentialStore> {
-    return new IdbCredentialStore(await openCatenaryDb(opts))
+    return new IdbCredentialStore(await CatenaryConnection.open(opts))
   }
 
   close(): void {
-    this.db.close()
+    this.conn.close()
   }
 
-  read(): Promise<StoredCredential | null> {
+  async read(): Promise<StoredCredential | null> {
+    const db = await this.conn.db()
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(CREDENTIAL_STORE, 'readonly')
+      const tx = db.transaction(CREDENTIAL_STORE, 'readonly')
       const req = tx.objectStore(CREDENTIAL_STORE).getAll()
       tx.oncomplete = () => resolve(IdbCredentialStore.only(req.result as StoredCredential[]))
       tx.onerror = () => reject(tx.error ?? new Error('credential store: read failed'))
@@ -119,9 +120,10 @@ export class IdbCredentialStore implements CredentialStore {
     })
   }
 
-  update<T>(fn: (held: StoredCredential | null) => { write?: StoredCredential; result: T }): Promise<T> {
+  async update<T>(fn: (held: StoredCredential | null) => { write?: StoredCredential; result: T }): Promise<T> {
+    const db = await this.conn.db()
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(CREDENTIAL_STORE, 'readwrite')
+      const tx = db.transaction(CREDENTIAL_STORE, 'readwrite')
       const store = tx.objectStore(CREDENTIAL_STORE)
       let result: T
       const req = store.getAll()

@@ -47,7 +47,7 @@ import {
 } from '@/wire/generated'
 import {
   CONVERSATIONS_STORE, COUNTED_STORE, JOURNAL_STORE, JOURNAL_STORES, MESSAGES_STORE, USERS_STORE,
-  openCatenaryDb, type OpenCatenaryDbOptions,
+  CatenaryConnection, type OpenCatenaryDbOptions,
 } from './db'
 import { type Applied, type JournalDelta, type JournalState, StagedJournal, emptyState, wipedApplied } from './journal'
 
@@ -113,7 +113,7 @@ interface CountedRecord {
 
 export class IdbJournal extends StagedJournal {
   private constructor(
-    private readonly db: IDBDatabase,
+    private readonly conn: CatenaryConnection,
     loaded: Loaded,
     private readonly opts: IdbJournalOptions,
   ) {
@@ -127,18 +127,18 @@ export class IdbJournal extends StagedJournal {
   /** Opens `catenary` (running any missing upgrade step) and reads the journal
    *  back. What it holds is what the last completed transaction left. */
   static async open(opts: IdbJournalOptions = {}): Promise<IdbJournal> {
-    const db = await openCatenaryDb(opts)
+    const conn = await CatenaryConnection.open(opts)
     try {
-      return new IdbJournal(db, await load(db), opts)
+      return new IdbJournal(conn, await load(await conn.db()), opts)
     } catch (e) {
-      db.close()
+      conn.close()
       throw e
     }
   }
 
   /** Closes the connection. A write after this rejects. */
   close(): void {
-    this.db.close()
+    this.conn.close()
   }
 
   protected async commit(next: JournalState, d: JournalDelta): Promise<void> {
@@ -155,7 +155,7 @@ export class IdbJournal extends StagedJournal {
       }
     } catch (e) {
       if (e instanceof JournalStale) {
-        const loaded = await load(this.db)
+        const loaded = await load(await this.conn.db())
         this.s = loaded.state
         this.generation = loaded.generation
       }
@@ -175,10 +175,11 @@ export class IdbJournal extends StagedJournal {
    * stored: the claim wrote from the database, not from this tab's copy.
    */
   override async claim(accountId: Uuid): Promise<Applied | null> {
+    const db = await this.conn.db()
     const wiped = await new Promise<boolean | null>((resolve, reject) => {
       let tx: IDBTransaction
       try {
-        tx = this.db.transaction([...JOURNAL_STORES], 'readwrite')
+        tx = db.transaction([...JOURNAL_STORES], 'readwrite')
       } catch (e) {
         reject(e)
         return
@@ -217,7 +218,7 @@ export class IdbJournal extends StagedJournal {
       }
     })
     if (wiped === null) return null
-    const loaded = await load(this.db)
+    const loaded = await load(await this.conn.db())
     this.s = loaded.state
     this.generation = loaded.generation
     if (this.opts.durable) await this.opts.durable()
@@ -226,11 +227,12 @@ export class IdbJournal extends StagedJournal {
 
   /** One transaction. A wipe resolves with the owner it found stored and put
    *  back; any other write resolves null and reads no owner. */
-  private write(d: JournalDelta, part: 'all' | 'records' | 'cursor', generation: string | null): Promise<Uuid | null> {
+  private async write(d: JournalDelta, part: 'all' | 'records' | 'cursor', generation: string | null): Promise<Uuid | null> {
+    const db = await this.conn.db()
     return new Promise((resolve, reject) => {
       let tx: IDBTransaction
       try {
-        tx = this.db.transaction([...JOURNAL_STORES], 'readwrite')
+        tx = db.transaction([...JOURNAL_STORES], 'readwrite')
       } catch (e) {
         reject(e)
         return
@@ -260,7 +262,12 @@ export class IdbJournal extends StagedJournal {
           storedOwner = ((heldOwner?.result as JournalRecord | undefined)?.value ?? null) as Uuid | null
           const storedGeneration = ((heldGeneration.result as JournalRecord | undefined)?.value ?? null) as string | null
           const storedCursor = ((heldCursor.result as JournalRecord | undefined)?.value ?? null) as number | null
-          if (!d.wiped && !this.opts.ignoreGeneration && storedGeneration !== this.generation) throw new JournalStale(d.source)
+          // A database that lost what the mirror holds (cleared under the tab and
+          // reopened empty) reads like a never-wiped one: generation null on both
+          // sides. A stored cursor of null under a mirror that has one is that
+          // case, and the mirror's cursor must not be written over no history.
+          const lost = storedCursor === null && this.s.cursor !== null
+          if (!d.wiped && !this.opts.ignoreGeneration && (storedGeneration !== this.generation || lost)) throw new JournalStale(d.source)
           const cursor = d.wiped || storedCursor === null || (d.cursor !== null && d.cursor > storedCursor) ? d.cursor : storedCursor
           this.puts(tx, d, part, generation, cursor, storedOwner)
         } catch (e) {

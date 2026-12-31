@@ -180,8 +180,10 @@ function openStore(): Promise<CredentialStore> {
  *
  * A HANDLE THAT DIED IS NOT THE BROWSER SAYING NO. The database closes itself
  * under a tab when another tab upgrades it (db.ts's `onversionchange`), and
- * every read on the cached handle then throws. So a failed read drops the
- * cache and asks once more over a fresh open before calling it unavailable.
+ * the store (CANT-408's `CatenaryConnection`) now reopens its own handle. A
+ * failed read still drops the cache and asks once more over a fresh open before
+ * calling it unavailable, which is also what a newer schema (`ReloadNeeded`)
+ * ends in.
  */
 async function readableStore(): Promise<CredentialStore> {
   if (seams.store) {
