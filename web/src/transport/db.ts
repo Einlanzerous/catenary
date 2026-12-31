@@ -86,7 +86,11 @@ export function openCatenaryDb(opts: OpenCatenaryDbOptions = {}): Promise<IDBDat
   return openWith(opts, () => {})
 }
 
-function openWith(opts: OpenCatenaryDbOptions, onDead: (newVersion: number | null) => void): Promise<IDBDatabase> {
+function openWith(
+  opts: OpenCatenaryDbOptions,
+  onDead: (newVersion: number | null) => void,
+  onUpgrade: (oldVersion: number) => void = () => {},
+): Promise<IDBDatabase> {
   const factory = opts.factory ?? globalThis.indexedDB
   const steps = opts.steps ?? UPGRADES
   return new Promise((resolve, reject) => {
@@ -98,6 +102,7 @@ function openWith(opts: OpenCatenaryDbOptions, onDead: (newVersion: number | nul
     req.onupgradeneeded = (ev) => {
       const db = req.result
       const tx = req.transaction!
+      onUpgrade(ev.oldVersion)
       for (let v = ev.oldVersion; v < steps.length; v++) steps[v](db, tx)
     }
     req.onsuccess = () => {
@@ -125,17 +130,31 @@ function openWith(opts: OpenCatenaryDbOptions, onDead: (newVersion: number | nul
  * caller waiting. A write in flight when the connection died is not rescued
  * here: its transaction aborts and its own promise rejects.
  */
+export interface ConnectionOptions extends OpenCatenaryDbOptions {
+  /** Runs on a freshly REOPENED handle, before anyone is handed it. `created`
+   *  is true when this very open made the database (it did not exist: cleared
+   *  or deleted under the tab), which is the only time a store may put back
+   *  what it holds in memory; an empty database that this open did not create
+   *  was emptied by someone's delete. A throw fails the reopen, and the next
+   *  use tries again. */
+  afterReopen?: (db: IDBDatabase, created: boolean) => Promise<void>
+  /** Reopen at once when the connection dies (unless only a reload helps),
+   *  instead of at the next use. For a store whose memory must be put back
+   *  into a cleared database before a reload can lose it. */
+  eager?: boolean
+}
+
 export class CatenaryConnection {
   private current: IDBDatabase | null
   private reopening: Promise<IDBDatabase> | null = null
   private reload = false
   private closed = false
 
-  private constructor(private readonly opts: OpenCatenaryDbOptions, first: IDBDatabase) {
+  private constructor(private readonly opts: ConnectionOptions, first: IDBDatabase) {
     this.current = first
   }
 
-  static async open(opts: OpenCatenaryDbOptions = {}): Promise<CatenaryConnection> {
+  static async open(opts: ConnectionOptions = {}): Promise<CatenaryConnection> {
     let conn: CatenaryConnection | null = null
     let died: number | null | undefined
     const first = await openWith(opts, (v) => (conn ? conn.died(first, v) : (died = v)))
@@ -150,6 +169,7 @@ export class CatenaryConnection {
     // A schema newer than ours: reopening at ours can only fail, and a tab
     // running old code must not write through it afterward.
     if (newVersion !== null && newVersion > (this.opts.steps ?? UPGRADES).length) this.reload = true
+    else if (this.opts.eager && !this.closed) void this.db().catch(() => {})
   }
 
   /** A live handle, reopening a dead one. Rejects `ReloadNeeded` for ever once
@@ -159,33 +179,65 @@ export class CatenaryConnection {
     if (this.closed) return Promise.reject(new ConnectionClosed())
     if (this.reload) return Promise.reject(new ReloadNeeded())
     if (this.current) return Promise.resolve(this.current)
-    if (!this.reopening) {
-      const attempt = openWith(this.opts, (v) => this.died(db, v))
-      let db: IDBDatabase
-      this.reopening = attempt
-        .then(
-          (opened) => {
-            db = opened
-            if (this.closed) {
-              opened.close()
-              throw new ConnectionClosed()
-            }
-            this.current = opened
-            return opened
-          },
-          (e: unknown) => {
-            if ((e as { name?: string } | null)?.name === 'VersionError') {
-              this.reload = true
-              throw new ReloadNeeded()
-            }
-            throw e
-          },
-        )
-        .finally(() => {
-          this.reopening = null
-        })
-    }
+    if (!this.reopening) this.reopening = this.reopen().finally(() => (this.reopening = null))
     return this.reopening
+  }
+
+  /** One reopen. A handle that dies while `afterReopen` runs is not installed:
+   *  its death is recorded here and the open is tried again (a few times), or
+   *  asks for a reload when it was for a newer schema. */
+  private async reopen(): Promise<IDBDatabase> {
+    const max = (this.opts.steps ?? UPGRADES).length
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let created = false
+      let installed = false
+      let death: { newVersion: number | null } | null = null
+      let opened: IDBDatabase | null = null
+      try {
+        opened = await openWith(
+          this.opts,
+          (v) => {
+            if (installed && opened) this.died(opened, v)
+            else death = { newVersion: v }
+          },
+          (old) => (created = old === 0),
+        )
+      } catch (e) {
+        if ((e as { name?: string } | null)?.name === 'VersionError') {
+          this.reload = true
+          throw new ReloadNeeded()
+        }
+        throw e
+      }
+      if (this.closed) {
+        opened.close()
+        throw new ConnectionClosed()
+      }
+      if (this.opts.afterReopen) {
+        try {
+          await this.opts.afterReopen(opened, created)
+        } catch (e) {
+          opened.close()
+          throw e
+        }
+      }
+      if (this.closed) {
+        opened.close()
+        throw new ConnectionClosed()
+      }
+      const dead = death as { newVersion: number | null } | null
+      if (dead) {
+        if (dead.newVersion !== null && dead.newVersion > max) {
+          this.reload = true
+          throw new ReloadNeeded()
+        }
+        continue
+      }
+      installed = true
+      this.current = opened
+      return opened
+    }
+    throw new Error('catenary db: the connection kept closing while it was reopened')
   }
 
   /** Closes the connection for good. */

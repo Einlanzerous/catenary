@@ -109,6 +109,10 @@ export interface OutboxStore {
   delete(clientId: Uuid): Promise<void>
   /** Every entry, every account, in `order`. */
   list(): Promise<OutboxEntry[]>
+  /** Optional (CANT-488). The outbox hands over what it holds in memory, so a
+   *  store whose database was cleared under the tab can put it back rather
+   *  than leave messages shown as queued that nothing durable holds. */
+  rememberWith?(snapshot: () => OutboxEntry[]): void
   close(): void
 }
 
