@@ -60,9 +60,9 @@ FLUTTER="${FLUTTER:-$HOME/dev-tools/flutter/bin}"
 # run A's `-s` test made A read an empty file and print PASS on a gate that had
 # just failed — with an empty parenthetical, so the output did not even hint at
 # it. CLAUDE.md prescribes one worktree per epic, which makes two runs at once
-# the normal case and not an exotic one; the CANT-12 comment further down
-# already reasoned exactly this way about the staleness-proof backups, and this
-# is the same argument applied to the logs that reasoning left behind.
+# the normal case and not an exotic one; the CANT-12 proof further down
+# reasoned the same way about concurrent runs sharing a backup name (it now plants
+# in a scratch copy, CANT-482), and this is that argument applied to the logs.
 # CHECKED IN THE FUNCTION, not at the call site, and this file runs without
 # `set -e` so it has to be checked somewhere. An unwritable TMPDIR or a full
 # /tmp leaves the caller with an empty string, every redirect below fails, and
@@ -750,8 +750,10 @@ step "CANT-13 · log_seq is never described as per-account"
 #             something it did not say at the time is its own dishonesty;
 #             SPIKE-RESULTS.md carries the correction note instead.
 #   verify.sh this guard, which has to name the phrase in order to forbid it.
-scan_account_global() {
-  git -C "$ROOT" grep -Il --untracked "account-global" -- . ':!spike' ':!verify.sh' 2>/dev/null | while read -r f; do
+scan_account_global() { # optional $1: scan this plain directory (the probe's scratch copy) instead of the repo
+  local d="${1:-$ROOT}" mode=--untracked
+  [ -n "${1:-}" ] && mode=--no-index
+  git -C "$d" grep -Il $mode "account-global" -- . ':!spike' ':!verify.sh' 2>/dev/null | while read -r f; do
     awk -v F="$f" '
       { c=b; b=a; a=$0
         if (a ~ /account-global/) {
@@ -759,21 +761,22 @@ scan_account_global() {
           if (w !~ /earlier draft|known-wrong|corrected|NOT ONE PER ACCOUNT|superseded/)
             printf "%s:%d\n", F, NR
         }
-      }' "$ROOT/$f" 2>/dev/null
+      }' "$d/$f" 2>/dev/null
   done
 }
 bad=$(scan_account_global)
 [ -z "$bad" ]; result $? "no uncorrected use$( [ -n "$bad" ] && printf ' — %s' "$(echo "$bad" | tr '\n' ' ')" )"
 
 # And the guard is proved to bite, because the version before it did not.
-printf 'log_seq is account-global.\n' > "$ROOT/.guardprobe.md"
-probe=$(scan_account_global)
-rm -f "$ROOT/.guardprobe.md"
+# CANT-482: planted in a scratch directory, never the tree.
+probe_dir="$(mktemp -d "${TMPDIR:-/tmp}/catenary-probe.XXXXXX")" && printf 'log_seq is account-global.\n' > "$probe_dir/guardprobe.md"
+probe=$(scan_account_global "$probe_dir")
+rm -rf "$probe_dir"
 [ -n "$probe" ]; result $? "a planted line makes it fail"
 
 step "CANT-87 · this run's logs cannot be read or truncated by another run"
 # The bug this replaced was a check that went GREEN because a concurrent run
-# damaged its input — which the CANT-12 comment above calls worse than no check
+# damaged its input — which is worse than no check
 # at all. So the fix gets the same treatment as the guard above it: proved here,
 # not asserted in a commit message.
 #
