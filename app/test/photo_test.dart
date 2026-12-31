@@ -172,6 +172,7 @@ void main() {
       void walk(Element e) {
         final w = e.widget;
         if (w is Text) colors.add(w.style?.color ?? const Color(0x00000000));
+        if (w is ColoredBox) colors.add(w.color);
         if (w is DecoratedBox && w.decoration is BoxDecoration) {
           final d = w.decoration as BoxDecoration;
           if (d.color != null) colors.add(d.color!);
