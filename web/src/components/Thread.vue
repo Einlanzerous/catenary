@@ -623,12 +623,10 @@ watch(
    * one column, 72 gutter + 16 + 74ch + 16 + 96 status, centered in the pane.
    * `--col-edge` is the margin each side of it: nothing until the pane is wider
    * than the column, so below that the column fills the pane and there is no
-   * breakpoint. `--col-gap` is the same without the floor: the title reaches the
-   * text edge only once the margin is wide enough to put it there. Each of the three is a direct child of this pane, so the
+   * breakpoint. Each of the three is a direct child of this pane, so the
    * percentage reads the pane's width. A layout measure, not a design token. */
   --col-w: 1000px;
-  --col-gap: calc((100% - var(--col-w)) / 2);
-  --col-edge: max(0px, var(--col-gap));
+  --col-edge: max(0px, calc((100% - var(--col-w)) / 2));
 }
 
 .head {
@@ -637,10 +635,9 @@ watch(
   display: flex;
   gap: 14px;
   align-items: center;
-  /* The title sits on the text edge, 88px into the column; the actions end
-   * where the status column ends. Narrower than the column, as it was. */
-  padding: 0 calc(var(--col-edge) + var(--s6)) 0
-    max(var(--s6), calc(var(--col-gap) + var(--gutter-w) + var(--s4)));
+  /* The title sits on the text edge, 88px into the column, at every desktop
+   * width; the actions end where the status column ends. */
+  padding: 0 calc(var(--col-edge) + var(--s6)) 0 calc(var(--col-edge) + var(--gutter-w) + var(--s4));
   background: var(--surface-rail);
   border-bottom: 1px solid var(--line-hair);
 }
