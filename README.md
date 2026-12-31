@@ -1,16 +1,26 @@
 # Catenary
 
-A self-hosted chat service for a small trusted group. Text, images, voice notes and server-side transcription of them, at parity across web, Linux desktop and Android; iOS deferred until there is hardware and a willing collaborator.
+A self-hosted chat service for a small trusted group. Text, images, voice notes and server-side transcription of them, across web, Android and, planned, Linux desktop; iOS deferred until there is hardware and a willing collaborator. What is shipped today is under Status.
 
 > *Catenary:* the overhead wire that delivers continuous power to electric rail. Sits alongside Switchyard.
 
 **The core idea: this is an append-only log with a sync protocol, not a chat app.** Every message gets a server-assigned monotonic `seq`, scoped per conversation, plus a server-global `log_seq`; clients send with an idempotency key and resync with "everything after N". Offline queueing, strict ordering, multi-device convergence and crash recovery all fall out of that one decision, and everything else is features on top of it.
 
-Graduated from **IDEA-23** with all six P0 gates cleared on measured evidence, on real hardware and through the real edge. Tracked in Switchyard under **CANT** — 10 epics, 60 tickets. Start with `CLAUDE.md` for the invariants and the working agreement.
+Graduated from **IDEA-23** with all six P0 gates cleared on measured evidence, on real hardware and through the real edge. Tracked in Switchyard under **CANT**. Start with `CLAUDE.md` for the invariants and the working agreement.
 
 ## Status
 
-Graduation has landed: the project, the board and this repository exist. **No server has been built yet** — E1 is the spine, and the tree here is the P0 evidence plus the wire contract and the web client that the spike produced.
+The server is built and deployed: one static Go binary serving the REST and WebSocket surface, with its own Postgres database, enrollment, per-device tokens, conversations, messages, image upload and link previews, and web push. Shipped clients:
+
+- **Web** (`web/`, Vue 3), served by the Go binary.
+- **Android** (`app/`, Flutter), over the Dart client in `dart-client/`.
+
+Not shipped yet:
+
+- **Linux desktop.** The Flutter app has no `linux/` target; it is `CANT-45` and needs a toolchain that has not been set up.
+- **Sending voice notes.** The server accepts them and marks the transcript pending, but recording is switched off in both clients (`VOICE_SEND_ENABLED = false` in `web/src/recorder.ts`, `voiceSendEnabled = false` in `app/lib/store/voice.dart`).
+- **Transcription.** The server has no client for the estate ASR service yet, so no transcript is produced. That is the voice epic, E8, which is unbuilt.
+- **iOS.** Deferred.
 
 Run everything checkable without hardware:
 
@@ -26,7 +36,13 @@ Run everything checkable without hardware:
 | `SPIKE-RESULTS.md` | the P0 summary: all six gates, and the evidence behind each |
 | `verify.sh` | one command, every offline check |
 | `schema/` | **the wire contract** — schema, generator, the conformance vectors all three languages must agree on |
-| `web/` | Vue 3 client against mock data, plus the generated TS |
+| `web/` | the Vue 3 web client, plus the generated TS |
+| `app/` | the Flutter client (Android today; Linux desktop is planned) |
+| `dart-client/` | the Dart client's protocol half: journal, transport, credentials, outbox |
+| `internal/`, `cmd/catenary/` | the service: store, API, hub, media, push; the binary and its subcommands |
+| `migrations/` | embedded SQL migrations, applied on boot |
+| `deploy/` | Dockerfile and deployment notes |
+| `docs/` | the runbook, decision records and the architecture map |
 | `dart/` | generated Dart wire package + its conformance runner |
 | `internal/wire/` | generated Go wire package — here rather than under `server/` so the service can import it |
 | `server/` | the Go conformance runner and the R1/R2 spike binaries |
@@ -46,7 +62,7 @@ Recorded here so they are not re-litigated when the work gets hard. The reasonin
 |---|---|
 | **D1 — E2EE** | **Declined**, signed off 2026-08-17. Buys server-side search, server-side transcription, trivial device-add, and history that survives a phone hitting a lake. Mitigations — TLS, encrypted disk, tight backup handling, honesty about what the server can see — are now the whole security story. |
 | **D2 — Auth** | Catenary owns its own tokens: short-lived access, per-device rotating refresh. Cloudflare Access stays in front of `/admin` and metrics **only**. |
-| **D3 — Clients** | Vue on web, Flutter on Android and Linux desktop. Flutter web draws text as pixels, which is disqualifying for an app about reading and copying text. |
+| **D3 — Clients** | Vue on web, Flutter on Android (Linux desktop planned, CANT-45). Flutter web draws text as pixels, which is disqualifying for an app about reading and copying text. |
 | **D4 — Data model** | Everything is a conversation. A DM is `type = 'direct'` with two members; a room is `type = 'group'`. |
 | **Transcription** | Client two of the shared estate ASR service, never a second whisper queue. |
 

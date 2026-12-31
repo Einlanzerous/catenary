@@ -180,7 +180,7 @@
       "id": "app",
       "type": "frontend",
       "label": "Flutter app",
-      "sublabel": "Linux desktop \u00b7 Android",
+      "sublabel": "Android \u00b7 Linux desktop planned",
       "tag": "Dart client",
       "pos": [
         330,
