@@ -237,6 +237,13 @@ export class ReadMarks {
     return unreadMessages(this.host.held(conversationId), this.high.get(conversationId)).length
   }
 
+  /** The first held message the badge counts (CANT-483): the first unread from
+   *  others above L. Undefined when there is none. A view of the record only. */
+  firstUnreadSeq(conversationId: string): number | undefined {
+    const unread = unreadMessages(this.host.held(conversationId), this.high.get(conversationId))
+    return unread.length ? unread.reduce((low, m) => Math.min(low, m.seq), Infinity) : undefined
+  }
+
   rule(conversationId: string): NewRule | null {
     return this.visit?.id === conversationId ? this.visit.rule : null
   }
