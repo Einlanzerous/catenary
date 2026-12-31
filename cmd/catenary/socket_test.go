@@ -62,6 +62,24 @@ func wsRead(ctx context.Context, t *testing.T, conn *websocket.Conn) wire.Server
 	return f
 }
 
+// wsReady reads until the session's `ready`, skipping any frame that precedes
+// it. The door attaches the session to the hub BEFORE it writes `ready`
+// (internal/api/socket.go, "ATTACH BEFORE READY"), and the hub's outbox starts
+// running at attach, so a live frame from a commit that lands in that window
+// can reach the socket first. The wire allows it: such a message is also on
+// the /sync page the client issues on `ready`, so nothing is lost by skipping
+// it here (CANT-418). Bounded, so a server that never sends `ready` still fails.
+func wsReady(ctx context.Context, t *testing.T, conn *websocket.Conn) wire.ServerReady {
+	t.Helper()
+	for range 64 {
+		if ready, ok := wsRead(ctx, t, conn).(wire.ServerReady); ok {
+			return ready
+		}
+	}
+	t.Fatal("no ready within 64 frames")
+	return wire.ServerReady{}
+}
+
 func TestTheSocketIsRegisteredAndRefusesAnUnauthenticatedUpgrade(t *testing.T) {
 	_, _, _, h := authFixture(t)
 	srv := httptest.NewServer(h)
@@ -126,10 +144,7 @@ func TestADeviceEnrollsOpensASocketAndSends(t *testing.T) {
 
 	// The hello binds to the device /enroll minted.
 	wsSend(ctx, t, conn, wire.ClientHello{WireVersion: wire.WireVersion, DeviceID: enrolled.DeviceID})
-	ready, ok := wsRead(ctx, t, conn).(wire.ServerReady)
-	if !ok {
-		t.Fatal("no ready")
-	}
+	ready := wsReady(ctx, t, conn)
 	if ready.Resumed || ready.LogSeq != 0 {
 		t.Errorf("ready on an empty log = resumed=%v log_seq=%d, want false / 0", ready.Resumed, ready.LogSeq)
 	}
@@ -258,10 +273,7 @@ func TestTheHeartbeatDialFlowsThroughSetup(t *testing.T) {
 		t.Fatalf("dial: %v", err)
 	}
 	wsSend(ctx, t, conn, wire.ClientHello{WireVersion: wire.WireVersion, DeviceID: enrolled.DeviceID})
-	ready, ok := wsRead(ctx, t, conn).(wire.ServerReady)
-	if !ok {
-		t.Fatal("no ready")
-	}
+	ready := wsReady(ctx, t, conn)
 	if ready.HeartbeatIntervalSec != 7 || ready.MissedPongLimit != 4 {
 		t.Errorf("ready via the real composition root = %d s / %d, want the configured 7 s / 4",
 			ready.HeartbeatIntervalSec, ready.MissedPongLimit)
