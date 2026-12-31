@@ -125,17 +125,25 @@ function openWith(opts: OpenCatenaryDbOptions, onDead: (newVersion: number | nul
  * caller waiting. A write in flight when the connection died is not rescued
  * here: its transaction aborts and its own promise rejects.
  */
+export interface ConnectionOptions extends OpenCatenaryDbOptions {
+  /** Runs on a freshly REOPENED handle, before anyone is handed it: a store
+   *  puts back what it holds in memory if the database came back empty
+   *  (cleared under the tab). A throw fails the reopen, and the next use tries
+   *  again. */
+  afterReopen?: (db: IDBDatabase) => Promise<void>
+}
+
 export class CatenaryConnection {
   private current: IDBDatabase | null
   private reopening: Promise<IDBDatabase> | null = null
   private reload = false
   private closed = false
 
-  private constructor(private readonly opts: OpenCatenaryDbOptions, first: IDBDatabase) {
+  private constructor(private readonly opts: ConnectionOptions, first: IDBDatabase) {
     this.current = first
   }
 
-  static async open(opts: OpenCatenaryDbOptions = {}): Promise<CatenaryConnection> {
+  static async open(opts: ConnectionOptions = {}): Promise<CatenaryConnection> {
     let conn: CatenaryConnection | null = null
     let died: number | null | undefined
     const first = await openWith(opts, (v) => (conn ? conn.died(first, v) : (died = v)))
@@ -164,11 +172,19 @@ export class CatenaryConnection {
       let db: IDBDatabase
       this.reopening = attempt
         .then(
-          (opened) => {
+          async (opened) => {
             db = opened
             if (this.closed) {
               opened.close()
               throw new ConnectionClosed()
+            }
+            if (this.opts.afterReopen) {
+              try {
+                await this.opts.afterReopen(opened)
+              } catch (e) {
+                opened.close()
+                throw e
+              }
             }
             this.current = opened
             return opened

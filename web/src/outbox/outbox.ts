@@ -177,6 +177,7 @@ export class Outbox {
   /** Load every entry from the store, then attach to the transport. */
   static async open(opts: OutboxOptions): Promise<Outbox> {
     const outbox = new Outbox(opts)
+    opts.store.rememberWith?.(() => [...outbox.entries.values()])
     await outbox.load()
     outbox.attach()
     return outbox
